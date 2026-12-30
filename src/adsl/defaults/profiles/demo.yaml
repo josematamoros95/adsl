@@ -1,0 +1,10 @@
+name: demo
+description: Synthetic data only; exercises the full pipeline.
+plugins: []                    # extra importable modules, each exposing JOB_TYPES
+job_types: [synthetic_regression]
+data_roots: []
+approval_required: false
+data_policy:
+  llm_enabled: true
+  allowed_payload: [metadata, metrics]
+  max_prompt_chars: 30000

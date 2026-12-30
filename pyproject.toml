@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adsl"
+version = "0.1.0"
+description = "Autonomous Data Science Lab: local-first, bounded, auditable experiments"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "filelock>=4.3,<5",
+  "mlflow>=3.1,<4",
+  "numpy>=1.26,<3",
+  "pandas>=2.2,<4",
+  "pyarrow>=15",
+  "psutil>=5.9,<8",
+  "pydantic>=2.7,<3",
+  "pypdfium2>=5,<6",
+  "PyYAML>=6,<7",
+  "scikit-learn>=1.5,<2",
+  "typer>=0.12,<1",
+  "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pytest-xdist>=3.5,<4", "ruff>=0.6,<1"]
+
+[project.scripts]
+adsl = "adsl.cli:app"
+
+# Third-party packages can add job types by exposing the same entry point group.
+[project.entry-points."adsl.job_types"]
+synthetic_regression = "adsl.jobs.synthetic_regression:JOB"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+adsl = ["defaults/*.yaml", "defaults/profiles/*.yaml", "dashboard/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]

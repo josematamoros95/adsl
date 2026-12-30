@@ -1,0 +1,11 @@
+lab_name: ADSL
+timezone: local     # local, or a name such as Europe/Madrid
+default_profile: demo
+language: es         # es | en: reports, model texts and the lab's page
+paths:              # relative paths are resolved against the ADSL home directory
+  runtime: runtime
+  workspaces: workspaces
+  reports: reports
+mlflow:
+  tracking_uri: local   # a file in runtime/, or your own server on this machine: http://127.0.0.1:5000
+  experiment: ADSL

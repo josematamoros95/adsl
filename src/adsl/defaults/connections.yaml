@@ -1,0 +1,11 @@
+# Your own data sources. "adsl fetch" lists them and "adsl fetch <name> key=value" runs one.
+# The command saves parquet files in {folder}, which is <data folder of the profile>/<name>.
+# Keep passwords out of this file: let the command read them from your keyring or environment.
+#
+# connections:
+#   sales:
+#     description: One day of sales from the warehouse
+#     profile: my_data                  # created with: adsl new-profile my_data --data D:\data
+#     command: ['{python}', 'D:\scripts\download_sales.py', --day, '{day}', --out, '{folder}']
+#     params: {day: '\d{4}-\d{2}-\d{2}'}
+connections: {}

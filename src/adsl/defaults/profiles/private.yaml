@@ -1,0 +1,10 @@
+name: private
+description: Closed template. It has no data folder and no text is sent to any LLM.
+plugins: []
+job_types: [synthetic_regression]
+data_roots: []
+approval_required: true
+data_policy:
+  llm_enabled: false
+  allowed_payload: []
+  max_prompt_chars: 30000

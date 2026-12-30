@@ -1,0 +1,7 @@
+hypothesis: Load, ambient temperature and flow explain the pump temperature.
+rationale: They are the physical causes and are known when predicting.
+job_type: tabular_regression
+parameters: {target: temperature, time_column: time, model: ridge}
+objective_metric: r2
+acceptance_criteria:
+  - {metric: r2, op: ">=", threshold: 0.8}

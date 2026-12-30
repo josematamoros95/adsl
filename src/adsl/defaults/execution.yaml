@@ -1,0 +1,9 @@
+default_timeout_seconds: 600
+memory_limit_mb: 4096          # resident memory of the job's whole process tree
+min_free_ram_mb: 4096          # required before a job starts
+critical_free_ram_mb: 1024     # a running job is killed below this
+poll_interval_seconds: 0.25
+max_cpu_threads: 4             # shared by the jobs that run at the same time
+max_parallel_jobs: 3           # with --tracks
+default_seed: 42
+reproducibility_rel_tolerance: 1.0e-6

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ADSL: Autonomous Data Science Lab</title>
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/office.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <nav class="rail" aria-label="Investigations">
+    <h1 class="brand"><img src="/mark.svg" alt="" width="48" height="48">
+      <svg viewBox="0 0 37 10" role="img" aria-label="ADSL" shape-rendering="crispEdges"><path fill="currentColor" d="M3 0h2v1h-2zM10 0h6v1h-6zM21 0h6v1h-6zM30 0h2v1h-2zM2 1h4v1h-4zM10 1h7v1h-7zM20 1h8v1h-8zM30 1h2v1h-2zM2 2h4v1h-4zM10 2h2v1h-2zM15 2h3v1h-3zM20 2h2v1h-2zM26 2h2v1h-2zM30 2h2v1h-2zM1 3h2v1h-2zM5 3h2v1h-2zM10 3h2v1h-2zM16 3h2v1h-2zM20 3h3v1h-3zM30 3h2v1h-2zM1 4h2v1h-2zM5 4h2v1h-2zM10 4h2v1h-2zM16 4h2v1h-2zM21 4h6v1h-6zM30 4h2v1h-2zM1 5h2v1h-2zM5 5h2v1h-2zM10 5h2v1h-2zM16 5h2v1h-2zM22 5h6v1h-6zM30 5h2v1h-2zM0 6h8v1h-8zM10 6h2v1h-2zM16 6h2v1h-2zM25 6h3v1h-3zM30 6h2v1h-2zM0 7h8v1h-8zM10 7h2v1h-2zM15 7h3v1h-3zM20 7h2v1h-2zM26 7h2v1h-2zM30 7h2v1h-2zM0 8h2v1h-2zM6 8h2v1h-2zM10 8h7v1h-7zM20 8h8v1h-8zM30 8h7v1h-7zM0 9h2v1h-2zM6 9h2v1h-2zM10 9h6v1h-6zM21 9h6v1h-6zM30 9h7v1h-7z"/></svg></h1>
+    <p class="tagline">Autonomous Data Science Lab</p>
+    <p id="connection" class="connection">Connecting</p>
+    <p><a href="#live" id="home" class="compare-link">Laboratorio</a>
+      <a href="#compare" class="compare-link">Compare runs</a>
+      <a href="#eda" class="compare-link">Data exploration</a>
+      <a href="#tokens" class="compare-link">Token usage</a></p>
+    <ul id="list" class="list"></ul>
+    <div id="queue"></div>
+    <div id="quota"></div>
+  </nav>
+  <main>
+    <div id="offline-banner" class="banner" role="alert" hidden></div>
+    <div id="detail"></div>
+    <noscript><p class="banner">This page needs JavaScript.</p></noscript>
+  </main>
+</body>
+</html>

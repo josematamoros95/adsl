@@ -1,0 +1,33 @@
+backend: claude_cli            # claude_cli | api (api is not implemented)
+real_calls_authorized: false   # safety latch: no real model call is made while this is false
+
+claude_cli:
+  executable: null             # null = newest VS Code extension binary, or claude.exe in PATH
+  config_dir: "%USERPROFILE%\\.claude"   # the Claude account to use
+
+# Check current IDs at https://platform.claude.com/docs/en/models/overview
+models:
+  fast: claude-haiku-5-5
+  reasoning: claude-sonnet-5-6
+
+routing:                       # stage -> model alias
+  triage: fast
+  queries: fast                # the librarian's searches
+  papers: reasoning            # and the summary of what was found
+  help: fast                   # a question between tracks
+  design: reasoning
+  redesign: reasoning
+  plan: reasoning              # proposes the parallel tracks
+  expert: reasoning            # reviews all the tracks together
+  critic: reasoning
+max_escalations_per_stage: 1   # fast -> reasoning
+min_triage_confidence: 0.6     # below this, triage is escalated
+
+call_timeout_seconds: 300
+max_transient_retries: 1
+max_repair_attempts: 1
+
+quota:                         # hard caps; a night runs from noon to noon, local time
+  max_calls_per_night: 40
+  max_calls_per_investigation: 15
+  max_wall_clock_minutes_per_night: 480
