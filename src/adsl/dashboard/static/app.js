@@ -5,7 +5,7 @@
 const POLL_MS = 2000;
 const LIVE_POLL_MS = 1000;
 const STAGE_NAMES = {
-  validate_request: "Validate", triage: "Triage", library: "Papers", eda: "EDA", explore_data: "Explore", design: "Design", approval_gate: "Approval",
+  validate_request: "Validate", triage: "Triage", library: "Papers", eda: "EDA", explore_data: "Explore", features: "Features", design: "Design", approval_gate: "Approval",
   execute_job: "Execute", evaluate_result: "Evaluate", expert_review: "Expert", critic_review: "Critic", retrospective: "Lessons", report: "Report",
   done: "Done",
 };
@@ -219,7 +219,7 @@ const DOING = {
   idle: ["esperando tarea", "waiting for a task"],
 };
 const NOW = {
-  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], library: ["buscando papers", "searching papers"], eda: ["midiendo los datos", "measuring the data"], explore_data: ["estudiando los datos", "studying the data"], design: ["planificando", "planning"],
+  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], library: ["buscando papers", "searching papers"], eda: ["midiendo los datos", "measuring the data"], explore_data: ["estudiando los datos", "studying the data"], features: ["planificando variables", "planning features"], design: ["planificando", "planning"],
   approval_gate: ["por aprobar", "to approve"], execute_job: ["corriendo", "running"], evaluate_result: ["midiendo", "measuring"],
   expert_review: ["en decisión experta", "expert deciding"], critic_review: ["en crítica", "under review"], retrospective: ["sacando lecciones", "drawing lessons"],
   report: ["escribiendo informe", "writing the report"],
@@ -257,7 +257,7 @@ function liveBoard(d) {
   const pending = d.queue.filter((r) => r.status === "pending");
   return [
     { name: tr("En cola", "Queued"), color: "#9aa7b4", cards: pending.map((r) => ({ title: r.title, detail: `${tr("turno", "number")} ${r.id}` })) },
-    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "library", "eda", "explore_data", "design") },
+    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "library", "eda", "explore_data", "features", "design") },
     { name: tr("Tu aprobación", "Your approval"), color: "#f0b429", cards: d.waiting.map((r) => ({ id: r.id, title: r.title, detail: tr("te espera a ti", "it waits for you") })) },
     { name: tr("Experimentos", "Experiments"), color: "#2fa58a", cards: doing("approval_gate", "execute_job", "evaluate_result") },
     { name: tr("Revisión", "Review"), color: "#8a63c9", cards: doing("expert_review", "critic_review", "retrospective", "report", "done") },
@@ -759,8 +759,8 @@ function card({ item: it, status }) {
     el("dl", { class: "params" }, Object.entries(it.parameters).map(([name, value]) =>
       el("div", { class: changed(name) ? "changed" : null },
         el("dt", {}, name),
-        el("dd", {}, value === null ? "none" : num(value),
-          changed(name) && el("span", { class: "was" }, ` was ${it.changed[name] === null ? "none" : num(it.changed[name])}`))))),
+        el("dd", {}, value === null ? "none" : paramText(name, value),
+          changed(name) && el("span", { class: "was" }, ` was ${it.changed[name] === null ? "none" : paramText(name, it.changed[name])}`))))),
     result && result.status !== "succeeded" && el("p", { class: "notice critical" },
       `Experiment ${result.status} (${label(result.error_kind || "unknown")}): ${result.error || ""}`),
     result && Object.keys(result.metrics).length > 0 && [el("h5", {}, "Measured"),
@@ -864,13 +864,34 @@ function profilePanel(p) {
       .map((r) => [r.column, num(r.inside_series ?? r.overall ?? r.separation)])));
 }
 
+function featuresPanel({ plan: p, problems }) {
+  const list = (items) => el("ul", {}, items.map((t) => el("li", {}, t)));
+  if (!p) return panel("Feature plan", list(problems));
+  const steps = (rows) => table(["Step", "Finding", "Why"], rows.map((s) => [s.label, label(s.finding), s.reason]));
+  return panel("Feature plan",
+    el("p", { class: "muted" }, "Approved together with the design. Each step runs on the past only and learns from training rows."),
+    el("p", {}, p.summary),
+    p.exclude.length > 0 && [el("h4", {}, "Excluded, frozen"),
+      table(["Column", "Finding", "Why"], p.exclude.map((e) => [e.column, label(e.finding), e.reason]))],
+    el("h4", {}, "Common to every track"),
+    p.base.length > 0 ? steps(p.base) : el("p", { class: "muted" }, "No steps: the columns as they are."),
+    p.variations.map((v) => [el("h4", {}, `Variation: ${v.name}`), el("p", {}, v.hypothesis),
+      v.without.length > 0 && el("p", { class: "muted" }, `Leaves out: ${v.without.map((n) => p.base[n - 1]?.label).join("; ")}`),
+      v.add.length > 0 && steps(v.add)]),
+    p.risks.length > 0 && [el("h4", {}, "Risks"), list(p.risks)]);
+}
+
+const stepText = (s) => `${s.op}${s.rows ? ` ${s.rows}` : ""}${s.by ? ` by ${s.by}` : ""}${s.how ? ` with ${s.how}` : ""}: ${s.columns.join(", ")}`;
+const paramText = (name, value) => (name === "steps" && Array.isArray(value) && value.length > 0
+  ? value.map(stepText).join("; ") : num(value));
+
 function explorationPanel(x) {
   const list = (name, items) => items?.length > 0 && [el("h4", {}, name), el("ul", {}, items.map((t) => el("li", {}, t)))];
   const b = x.brief;
   return panel("What the team found in the data",
     b ? [el("p", {}, b.summary), list("Cleaning", b.cleaning), list("Relations", b.relations), list("Features to try", b.features),
       list("Models", b.models), list("Risks", b.risks)]
-      : el("p", { class: "muted" }, x.measured ? "The data was measured; there is no agreement of a team." : "Measuring the data."),
+      : el("p", { class: "muted" }, x.measured ? "The data was measured; the agreement is the feature plan, if there is one." : "Measuring the data."),
     x.analysts.map((a) => el("details", {}, el("summary", { "data-focus": `analyst-${a.name}` }, `${a.name}: ${a.findings.length} findings`),
       el("ul", {}, a.findings.map((f) => el("li", {}, f.text, el("span", { class: "muted" }, ` ${f.evidence}`)))),
       a.questions.length > 0 && el("p", { class: "muted" }, `Asked: ${a.questions.map((q) => q.why || `${q.kind} ${q.column}`).join("; ")}`))),
@@ -996,6 +1017,7 @@ function renderDetail(d) {
   sync(primary, [
     d.chart && item("chart", { chart: d.chart, width }, chartPanel),
     d.reviews.length > 0 && item("reviews", { reviews: d.reviews, tracks: d.chart.tracks }, reviewsPanel),
+    s.features && item("features", s.features, featuresPanel),
     d.consultations.length > 0 && item("consultations", d.consultations, consultationsPanel),
     d.sweep && item("sweep", d.sweep, leaderboard),
     ...cards(d).map((it) =>

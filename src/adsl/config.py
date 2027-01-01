@@ -80,6 +80,7 @@ class Routing(Strict):
     explore: Alias = "reasoning"
     doubts: Alias = "reasoning"
     brief: Alias = "reasoning"
+    features: Alias = "reasoning"
     design: Alias = "reasoning"
     redesign: Alias = "reasoning"
     plan: Alias = "reasoning"

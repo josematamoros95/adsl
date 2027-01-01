@@ -124,7 +124,7 @@ def _train(p: Params, seed, table, raw, y, count, times, train):
     x = raw[[c for c in raw.columns if share[c] < 1 and share[c] <= p.max_missing]]
     flags = {f"{c} is missing": x[c].isna().astype("float64") for c in x if p.missing_flags and share[c] > 0}
     series = build.series_codes(table, p.series)
-    x = build.impute(x, series, train, p.impute)
+    x = build.apply_steps(build.impute(x, series, train, p.impute), series, train, p.steps)
     created = {f"log {c}": np.log1p(x[c].clip(lower=0)) for c in p.log_features if c in x}
     created |= {f"{a} x {b}": x[a] * x[b] for a, b in p.interactions if a in x and b in x}
     created |= {f"{a} / {b}": x[a] / x[b].where(x[b] != 0) for a, b in p.ratios if a in x and b in x}
@@ -217,6 +217,8 @@ def fit(ctx: JobContext) -> JobOutput:
         for c in table.select_dtypes(include=["number", "bool"]).columns
         if not excluded(c) and c not in p.categorical
     ]
+    if wrong := build.not_numeric(p.steps, numeric):
+        raise ValueError(f"steps need numeric columns that are neither excluded nor categorical: {wrong}")
     raw = table[numeric].astype("float64").replace([np.inf, -np.inf], np.nan)
 
     parts, holdout = _parts(p, table, times)

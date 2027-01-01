@@ -144,6 +144,115 @@ class Redesign(Strict):
 
 
 TrackName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")]
+Column = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class FeatureStep(Strict):
+    """One operation of a closed list. ADSL runs it inside each series, looking only at the past."""
+
+    op: Literal["lag", "rolling_mean", "rolling_std", "diff", "ratio", "impute", "clip"] = Field(
+        description="clip and impute change the columns, in that order; the others then add new ones. lag: "
+        "the value so many rows before; rolling_*: over the last rows, the current one included; diff: "
+        "minus the value so many rows before; ratio: each column divided by `by`"
+    )
+    columns: list[Column] = Field(min_length=1, max_length=20, description="columns of the table")
+    rows: int | None = Field(default=None, ge=1, le=500, description="lag, rolling_* (from 2) and diff")
+    by: Column | None = Field(default=None, description="ratio: the column that divides")
+    how: Literal["median", "series_median", "forward_fill"] | None = Field(
+        default=None, description="impute: medians come from training; forward_fill uses the past"
+    )
+    low: float | None = Field(default=None, ge=0, le=0.25, description="clip: quantile of training")
+    high: float | None = Field(default=None, ge=0.75, le=1, description="clip: quantile of training")
+
+    @model_validator(mode="after")
+    def _complete(self):
+        timed = self.op in ("lag", "rolling_mean", "rolling_std", "diff")
+        if timed and self.rows is None:
+            raise ValueError(f"{self.op} needs rows")
+        if self.op.startswith("rolling") and self.rows < 2:
+            raise ValueError(f"{self.op} needs at least 2 rows")
+        if self.op == "ratio" and not self.by:
+            raise ValueError("ratio needs by")
+        # Fields of another operation say nothing: without them, equal steps compare as equal.
+        self.rows = self.rows if timed else None
+        self.by = self.by if self.op == "ratio" else None
+        self.how = (self.how or "median") if self.op == "impute" else None
+        clip = self.op == "clip"
+        self.low = (0.01 if self.low is None else self.low) if clip else None
+        self.high = (0.99 if self.high is None else self.high) if clip else None
+        return self
+
+    def inputs(self) -> list[str]:
+        return [*self.columns, *([self.by] if self.by else [])]
+
+    @property
+    def label(self) -> str:
+        detail = {"ratio": f" by {self.by}", "impute": f" with {self.how}"}.get(self.op, "")
+        if self.rows:
+            detail = f" {self.rows}"
+        elif self.op == "clip":
+            detail = f" to quantiles {self.low:g}-{self.high:g}"
+        return f"{self.op}{detail}: {', '.join(self.columns)}"
+
+
+Finding = Literal[
+    "missing",
+    "frozen",
+    "outliers",
+    "ahead",
+    "leakage",
+    "moved",
+    "nearly_identical",
+    "relations",
+    "team_answer",
+]
+
+
+class PlannedStep(FeatureStep):
+    """A step and the finding of the exploratory analysis behind it."""
+
+    finding: Finding = Field(description="it must be about every one of the columns of the step")
+    reason: str = Field(min_length=1, max_length=400, description="what was measured and why this helps")
+
+    def step(self) -> dict[str, Any]:
+        return self.model_dump(exclude={"finding", "reason"}, exclude_none=True)
+
+
+class PlannedExclusion(Strict):
+    column: Column
+    finding: Finding
+    reason: str = Field(min_length=1, max_length=400)
+
+
+class FeatureVariation(Strict):
+    """What one track changes of the common base."""
+
+    name: TrackName
+    hypothesis: Short
+    without: list[int] = Field(
+        default_factory=list, max_length=12, description="numbers of the base steps to leave out, from 1"
+    )
+    add: list[PlannedStep] = Field(default_factory=list, max_length=8)
+
+
+class FeaturePlan(Strict):
+    """Features and preprocessing as data: a model never brings code."""
+
+    summary: str = Field(min_length=1, max_length=1500)
+    exclude: list[PlannedExclusion] = Field(
+        default_factory=list, max_length=40, description="columns no experiment may use; frozen from then on"
+    )
+    base: list[PlannedStep] = Field(max_length=12, description="common to every track")
+    variations: list[FeatureVariation] = Field(default_factory=list, max_length=6)
+    risks: Notes = Field(default_factory=list)
+
+    def sets(self) -> dict[str, list[dict[str, Any]]]:
+        """The steps behind each name that a proposal may give."""
+        found = {"base": [s.step() for s in self.base]}
+        for one in self.variations:
+            kept = [s for n, s in enumerate(self.base, 1) if n not in one.without]
+            found[one.name] = [s.step() for s in (*kept, *one.add)]
+        return found
 
 
 class TrackStep(Strict):

@@ -49,7 +49,7 @@ TOKEN_GROUPS = {
     "model": ("COALESCE(reported_model, model)", _MOST_FIRST),
 }
 _CALLERS = {"triage": "triage", "design": "planner", "plan": "planner", "redesign": "planner"}
-_CALLERS |= {"doubts": "critic", "brief": "expert", "retrospective": "expert"}
+_CALLERS |= {"features": "planner", "doubts": "critic", "brief": "expert", "retrospective": "expert"}
 _CALLERS |= {"objections": "critic", "focus": "triage"}
 _CALLERS |= {"queries": "librarian", "papers": "librarian", "expert": "expert", "critic": "critic"}
 
@@ -243,6 +243,7 @@ def detail(lab: Lab, investigation_id: str, *, full: bool = True) -> dict | None
                 include={"outcome", "retrospective", "objections", "focus"}, exclude_none=True
             ),
             "exploration": _exploration(state),
+            "features": _features(state),
             "follows": request.follows and str(request.follows),
             "notes": state.notes,
             "triage": state.triage and state.triage.model_dump(),
@@ -375,6 +376,32 @@ def _benches(state: InvestigationState | None, language: str) -> list[dict]:
         title = say("Investigadora" if number % 2 else "Investigador", "Researcher")  # as they are drawn
         people.append(facts | {"id": f"scientist-{number}", "name": f"{title} {number + 1}"})
     return people
+
+
+def _features(state: InvestigationState) -> dict | None:
+    """The feature plan as a person reads it before approving the design."""
+    work = state.features
+    if not work:
+        return None
+
+    def steps(planned) -> list[dict]:
+        return [{"label": s.label, "finding": s.finding, "reason": s.reason} for s in planned]
+
+    plan = work.plan
+    return {
+        "problems": work.problems,
+        "plan": plan
+        and {
+            "summary": plan.summary,
+            "base": steps(plan.base),
+            "variations": [
+                {"name": v.name, "hypothesis": v.hypothesis, "without": v.without, "add": steps(v.add)}
+                for v in plan.variations
+            ],
+            "exclude": [e.model_dump() for e in plan.exclude],
+            "risks": plan.risks,
+        },
+    }
 
 
 # Of the EDA, what the page shows. An investigation made before it existed has only some.
@@ -639,6 +666,7 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
         Stage.LIBRARY: not (state.library and state.library.review),
         Stage.EDA: not (state.exploration and state.exploration.facts),
         Stage.EXPLORE: not (state.exploration and state.exploration.facts),
+        Stage.FEATURES: not (state.features and state.features.plan),
         Stage.DESIGN: not state.iterations,
         Stage.CRITIC: state.critique is None,
     }
@@ -650,7 +678,11 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
             continue
         if stage is Stage.RETROSPECTIVE and not state.retrospective and state.stage is not stage:
             continue
-        if stage in (Stage.EDA, Stage.EXPLORE) and stage not in ran and state.stage is not stage:
+        if (
+            stage in (Stage.EDA, Stage.EXPLORE, Stage.FEATURES)
+            and stage not in ran
+            and state.stage is not stage
+        ):
             continue
         if index == position:
             status = "current" if unfinished else "stopped"

@@ -14,6 +14,7 @@ from adsl.contracts.llm import (
     DataFindings,
     ExperimentDesign,
     ExpertReview,
+    FeaturePlan,
     Focus,
     PaperReview,
     Retrospective,
@@ -44,6 +45,7 @@ class InvestigationRequest(Strict):
     pause_after_review: bool = False  # with tracks: a person confirms every expert decision
     papers: bool = False  # search published papers first, with queries that a person approves
     explore: bool = True  # the team studies the table before planning
+    features: bool = True  # with a table: a plan of features, approved with the design
     cycle: int = Field(default=1, ge=1, le=6)
     cycles: int = Field(default=1, ge=1, le=6)  # start again with what was learned, this many at most
     autonomous: bool = False  # the approval of one cycle covers the plans of the next ones
@@ -78,6 +80,7 @@ class Stage(StrEnum):
     LIBRARY = "library"  # only when the request asks for papers
     EDA = "eda"  # only for tables: the engine measures the training rows, without a model
     EXPLORE = "explore_data"  # the team studies what was measured
+    FEATURES = "features"  # only for tables: a declarative plan from the findings of the EDA
     DESIGN = "design"
     APPROVAL = "approval_gate"
     EXECUTE = "execute_job"
@@ -139,6 +142,7 @@ class EarlierWork(Strict):
     # From the cycle before, when this one continues it.
     outcome: str | None = None  # whether a result held on the holdout, never its value
     brief: DataBrief | None = None
+    features: FeaturePlan | None = None
     failures: dict[str, Any] | None = None
     retrospective: Retrospective | None = None
     objections: list[str] = Field(default_factory=list)
@@ -189,6 +193,11 @@ class Exploration(Strict):
     problems: list[str] = Field(default_factory=list)
 
 
+class FeatureWork(Strict):
+    plan: FeaturePlan | None = None
+    problems: list[str] = Field(default_factory=list)
+
+
 class InvestigationState(Strict):
     """Everything persisted between stages. Never holds datasets, clients or secrets."""
 
@@ -210,6 +219,7 @@ class InvestigationState(Strict):
     earlier: EarlierWork | None = None
     library: Library | None = None
     exploration: Exploration | None = None
+    features: FeatureWork | None = None
     failures: dict[str, Any] | None = None  # where the best experiment fails on validation data
     retrospective: Retrospective | None = None
     objections: list[str] = Field(default_factory=list)  # of the critic to starting again

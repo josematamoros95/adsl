@@ -128,7 +128,7 @@ class TrackFlow:
             parameters=answer.parameters,
             papers=asker.design.papers,
         )
-        design = self._design(state.iterations[0].design, step, self._fixed(state))
+        design = self._design(state, state.iterations[0].design, step, self._fixed(state))
         self._append(state, [(asker.track, design)], current)
         return f"{asker.track} asked {best.track} for help"
 
@@ -155,7 +155,8 @@ class TrackFlow:
         if review.decision == "continue":
             first = state.iterations[0].design
             designs = [
-                (step.track, self._design(first, step, self._fixed(state))) for step in review.next_steps
+                (step.track, self._design(state, first, step, self._fixed(state)))
+                for step in review.next_steps
             ]
             self._append(state, designs, current + 1)
             return Stage.APPROVAL, f"round {current + 1}: {', '.join(track for track, _ in designs)}"
@@ -214,7 +215,7 @@ class TrackFlow:
                 "plan_for",
                 {
                     "number_of_tracks": wanted,
-                    "job_type": engine._describe(job_type),
+                    "job_type": engine._describe(job_type, state),
                     "fixed_parameters": fixed,
                     "reference_experiment": reference.model_dump(),
                     "acceptance_criteria": [c.model_dump() for c in manual.acceptance_criteria],
@@ -223,7 +224,9 @@ class TrackFlow:
             *self.context(state),
         ]
         answer = engine._gateway.ask("plan", prompts.PLAN_TRACKS, sections, TrackPlan, problems=problems)
-        return [(REFERENCE, manual)] + [(s.track, self._design(manual, s, fixed)) for s in answer.tracks]
+        return [(REFERENCE, manual)] + [
+            (s.track, self._design(state, manual, s, fixed)) for s in answer.tracks
+        ]
 
     def _plan_openly(self, state: InvestigationState) -> list[tuple[str, ExperimentDesign]]:
         engine = self.engine
@@ -234,7 +237,7 @@ class TrackFlow:
             found = []
             for step in answer.tracks:
                 own = step.model_dump(exclude={"track"})
-                own["parameters"] = question | own["parameters"]
+                own["parameters"] = question | engine.features.resolve(state, own["parameters"])
                 found.append((step.track, ExperimentDesign.model_validate(shared | own)))
             return found
 
@@ -242,13 +245,17 @@ class TrackFlow:
             if answer.job_type not in names:
                 return [f"job_type must be one of {names}"]
             job_type = engine.registry.get(answer.job_type)
-            found = [p for _, design in designs(answer) for p in engine._model_design_problems(state, design)]
+            try:
+                planned = [design for _, design in designs(answer)]
+            except ValueError as exc:
+                return [str(exc)]
+            found = [p for design in planned for p in engine._model_design_problems(state, design)]
             if found:
                 return list(dict.fromkeys(found))
-            first = engine.registry.validate_params(answer.job_type, question | answer.tracks[0].parameters)
+            first = engine.registry.validate_params(answer.job_type, planned[0].parameters)
             fixed = self._fixed_of(job_type, first.model_dump())
-            for step in answer.tracks:
-                params = engine.registry.validate_params(answer.job_type, question | step.parameters)
+            for step, design in zip(answer.tracks, planned, strict=True):
+                params = engine.registry.validate_params(answer.job_type, design.parameters)
                 if self._fixed_of(job_type, params.model_dump()) != fixed:
                     found.append(f"track {step.track!r} changes a fixed parameter: {', '.join(fixed)}")
             return found + self._step_problems(
@@ -256,7 +263,7 @@ class TrackFlow:
             )
 
         catalog = [
-            engine._describe(job_type) | {"fixed_parameters": self._fixed_names(job_type)}
+            engine._describe(job_type, state) | {"fixed_parameters": self._fixed_names(job_type)}
             for job_type in map(engine.registry.get, names)
         ]
         sections = [
@@ -314,7 +321,7 @@ class TrackFlow:
                     "active_tracks": sorted(active),
                     "iterations_that_passed_validation": passed,
                     "fixed_parameters": fixed,
-                    "job_type": engine._describe(job_type),
+                    "job_type": engine._describe(job_type, state),
                     "consultations": [c.model_dump() for c in state.consultations],
                 },
             ),
@@ -353,12 +360,13 @@ class TrackFlow:
 
         sections = [
             engine._request_section(state),
-            Section("metadata", "job_type", engine._describe(job_type) | {"fixed_parameters": fixed}),
+            Section("metadata", "job_type", engine._describe(job_type, state) | {"fixed_parameters": fixed}),
             Section(
                 "metrics",
                 "consultation",
                 {"asks": facts(asker), "why": reason, "colleague": facts(helper)},
             ),
+            *engine.features.section(state),
         ]
         return engine._gateway.ask("help", prompts.HELP, sections, Help, problems=problems)
 
@@ -379,7 +387,10 @@ class TrackFlow:
                     data,
                 )
             )
-        return found + LibraryFlow.section(state) + (self.engine.explore.section(state) if brief else [])
+        found += LibraryFlow.section(state)
+        if brief:
+            found += self.engine.explore.section(state) + self.engine.features.section(state)
+        return found
 
     @staticmethod
     def reviews_section(state: InvestigationState) -> Section:
@@ -424,12 +435,13 @@ class TrackFlow:
                 Iteration(number=len(state.iterations) + 1, design=design, track=track, round=number)
             )
 
-    @staticmethod
-    def _design(first: ExperimentDesign, step: TrackStep, fixed: dict) -> ExperimentDesign:
+    def _design(
+        self, state: InvestigationState, first: ExperimentDesign, step: TrackStep, fixed: dict
+    ) -> ExperimentDesign:
         update = {
             "hypothesis": step.hypothesis,
             "rationale": step.rationale,
-            "parameters": step.parameters | fixed,
+            "parameters": self.engine.features.resolve(state, step.parameters) | fixed,
             "papers": step.papers,
         }
         return first.model_copy(update=update)
@@ -459,10 +471,14 @@ class TrackFlow:
         seen = list(tried)
         for step in steps:
             try:
-                params = self.engine.registry.validate_params(job_type.name, step.parameters | fixed)
+                own = self.engine.features.resolve(state, step.parameters)
+                params = self.engine.registry.validate_params(job_type.name, own | fixed)
             except ValidationError as exc:
                 errors = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5]]
                 found.append(f"track {step.track!r}: {'; '.join(errors)}")
+                continue
+            except ValueError as exc:
+                found.append(f"track {step.track!r}: {exc}")
                 continue
             problems = self.engine.data_problems(state, job_type, params)
             found += [f"track {step.track!r}: {text}" for text in problems]

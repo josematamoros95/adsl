@@ -231,7 +231,7 @@ def prompts_of(backend, stage):
 
 def test_the_team_shares_what_it_finds_before_planning(team, tracked_lab):
     state = team()
-    assert [r.stage for r in team.backend.requests] == ["explore"] * 3 + ["doubts", "brief", "plan"]
+    assert [r.stage for r in team.backend.requests] == ["explore"] * 3 + ["doubts", "features", "plan"]
     found = state.exploration
     assert state.status is Status.AWAITING_APPROVAL and not found.problems
     assert [a.name for a in found.analysts] == ["Data quality", "Relations", "Process"]
@@ -240,15 +240,15 @@ def test_the_team_shares_what_it_finds_before_planning(team, tracked_lab):
     talk = "Canned offline finding"
     assert talk not in first and third.count(talk) == 2
     assert "variance_explained" in prompts_of(team.backend, "doubts")[0]
-    assert "Canned offline doubt" in prompts_of(team.backend, "brief")[0]
-    assert "Canned offline agreement" in prompts_of(team.backend, "plan")[0]
+    assert "Canned offline doubt" in prompts_of(team.backend, "features")[0]
+    assert "Canned offline feature plan" in prompts_of(team.backend, "plan")[0]
     assert not any("SECRET" in r.prompt for r in team.backend.requests)
 
     key = str(state.request.investigation_id)
     state = team.engine.approve(key)
     assert state.status is Status.ACCEPTED, (state.reason, state.errors)
     assert "grid search of 2" in state.iterations[1].result.summary
-    assert "Canned offline agreement" in prompts_of(team.backend, "expert")[0]
+    assert "Canned offline feature plan" in prompts_of(team.backend, "expert")[0]
     report = (tracked_lab.reports / key / "report.md").read_text(encoding="utf-8")
     assert "Lo que el equipo halló en los datos" in report
     shown = data.detail(tracked_lab, key)
@@ -269,7 +269,7 @@ def test_a_plan_needs_a_grid_and_columns_that_exist(team):
 
 
 def test_a_study_that_fails_does_not_stop_the_work(team):
-    state = team({"brief": ["not json"]})
+    state = team({"brief": ["not json"]}, features=False)
     assert state.exploration.problems and state.status is Status.AWAITING_APPROVAL
     assert "relations_with_the_target" in prompts_of(team.backend, "plan")[0]
     assert team({"explore": [QuotaExhausted("no")]}).status is Status.NEEDS_REVIEW

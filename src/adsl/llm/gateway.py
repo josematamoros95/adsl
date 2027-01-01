@@ -202,16 +202,35 @@ class Gateway:
         raise AssertionError("unreachable")
 
 
-def _shorter(sections: list[Section]) -> list[Section] | None:
-    """The same without the older half of the experiments of earlier investigations; None if none are left.
+KEPT_COLUMNS = 10  # a table is never told with fewer
 
-    Their lessons stay. A long line of cycles must not end because its memory no longer fits.
+
+def _shorter(sections: list[Section]) -> list[Section] | None:
+    """The same with less detail, or None if nothing else can go.
+
+    First the older half of the experiments of earlier investigations: their lessons stay, because a long
+    line of cycles must not end when its memory no longer fits. Then the description of half of the columns of
+    a wide table, which keep their names, and at last half of those names. What was found in them stays.
     """
-    for number, section in enumerate(sections):
-        old = section.data.get("experiments") if isinstance(section.data, dict) else None
-        if section.title == "earlier_investigations" and old:
-            data = section.data | {"experiments": old[len(old) // 2 + 1 :], "older_experiments": "left out"}
-            return [*sections[:number], replace(section, data=data), *sections[number + 1 :]]
+
+    def replaced(number: int, data: dict) -> list[Section]:
+        return [*sections[:number], replace(sections[number], data=data), *sections[number + 1 :]]
+
+    held = {s.title: (n, s.data) for n, s in enumerate(sections) if isinstance(s.data, dict)}
+    number, data = held.get("earlier_investigations", (0, {}))
+    if old := data.get("experiments"):
+        less = {"experiments": old[len(old) // 2 + 1 :], "older_experiments": "left out"}
+        return replaced(number, data | less)
+    number, data = held.get("table", (0, {}))
+    columns, others = data.get("columns") or [], data.get("other_columns") or []
+    if len(columns) > KEPT_COLUMNS:
+        keep = max(KEPT_COLUMNS, len(columns) // 2)
+        named = [c["name"] for c in columns[keep:]]
+        return replaced(number, data | {"columns": columns[:keep], "other_columns": [*named, *others]})
+    if len(others) > KEPT_COLUMNS:
+        keep = len(others) // 2
+        left = data.get("columns_not_listed", 0) + len(others) - keep
+        return replaced(number, data | {"other_columns": others[:keep], "columns_not_listed": left})
     return None
 
 

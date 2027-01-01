@@ -16,7 +16,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, model_validator
 
 from adsl.contracts.base import Strict
+from adsl.contracts.llm import FeatureStep
 from adsl.execution.job_types import JobContext, JobOutput, JobType, MetricSpec
+from adsl.jobs._steps import coherent, step_problems
 from adsl.jobs.table_profile import JOB as TABLE_PROFILE
 
 Rows = Annotated[int, Field(ge=1, le=500)]
@@ -113,6 +115,11 @@ class Params(Strict):
         default=None,
         description="trains one model per level of this column (up to 12), for groups that differ",
     )
+    steps: list[FeatureStep] = Field(
+        default_factory=list,
+        max_length=20,
+        description="features and preprocessing from a closed list: causal, and learned from training only",
+    )
     features: list[Name] = Field(
         default_factory=list,
         max_length=60,
@@ -163,6 +170,7 @@ class Params(Strict):
         ordered = (self.calendar, self.lags, self.rolling_windows, self.drop_zero_runs, self.drop_flat_runs)
         if self.time_column is None and (any(ordered) or self.impute == "forward_fill"):
             raise ValueError("calendar, lags, windows, runs and forward_fill need a time_column")
+        coherent(self)
         if wrong := sorted(set(self.grid) - set(TUNABLE[self.model])):
             raise ValueError(
                 f"grid: {self.model} cannot tune {wrong}; it can tune {list(TUNABLE[self.model])}"
@@ -191,6 +199,7 @@ def check(params: Params, columns: list[str], facts: dict | None = None) -> list
         problems.append("the target cannot be one of its own features")
     if any(params.target in names for names in (*(h.by for h in params.history), *params.interactions)):
         problems.append("the target cannot be one of its own features")
+    problems += [text for text in step_problems(params, columns, facts) if "has no columns" not in text]
     if len(params.combinations()) < 2:
         problems.append(f"give a grid of 2 to {MAX_GRID} combinations for {list(TUNABLE[params.model])}")
     return problems
@@ -246,6 +255,6 @@ JOB = JobType(
     explorer=TABLE_PROFILE,
     check=check,
     stricter=stricter,
-    user_params=("previous_value_known",),
+    user_params=("previous_value_known", "history"),  # history reads the target of other periods
 )
 JOB_TYPES = [JOB]

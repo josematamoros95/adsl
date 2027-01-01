@@ -260,16 +260,16 @@ including other users signed in to the same machine.
 ## How it works
 
 ```text
-validate -> triage -> (papers) -> (eda) -> design -> approval -> execute -> evaluate -+-> critic -> report
-                                             ^                                        |
-                                             +------------- redesign -----------------+
+validate -> triage -> (papers) -> (eda -> features) -> design -> approval -> execute -> evaluate -+-> critic -> report
+                                                         ^                                        |
+                                                         +------------- redesign -----------------+
 ```
 
 | Who | What they do | Model by default |
 |---|---|---|
 | Triage | Reads the request and says what kind of problem it is | Haiku |
 | Librarian | With `--papers`: writes the searches, then summarizes what ADSL found | Haiku, Sonnet |
-| Planner | Proposes the design, or one per track | Sonnet |
+| Planner | With a table, turns the findings of the EDA into a plan of features. Proposes the design, or one per track | Sonnet |
 | Researchers | One per track. They are the engine: each runs a registered job in its own process. One in trouble may ask another for help | Haiku, to ask |
 | Expert | Compares all the tracks, drops some, chooses which one to confirm | Sonnet |
 | Critic | Looks for reasons not to trust the final result | Sonnet |
@@ -480,23 +480,48 @@ shows the later periods.
 Then, unless you say `--no-explore`, the team studies what was measured:
 
 ```text
-eda -> data quality -> relations -> process -> their questions are measured -> critic -> agreement -> plan
+eda -> data quality -> relations -> process -> their questions are measured -> critic -> feature plan
 ```
 
 Images are measured here, on training and validation, never on the holdout. Three researchers read those measurements
 in turn, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions the
-findings and the expert writes the agreement: what to clean, which relations matter, which features and models to try.
-The planner and the expert start from it, and the page and the report show it. The model receives column names and
+findings. For a table, the feature plan below closes the study. For images, or with `--no-features`, the expert writes
+an agreement: what to clean, which relations matter, which features and models to try. The planner and the expert start
+from it, and the page and the report show it. The model receives column names and
 statistics (levels, ranges, correlations), never rows or text values. It takes 5 model calls; with `--no-explore` the planner gets the EDA alone. A
 sweep of `variants` only gets the measurements.
 
-Proposals then choose from a fixed catalogue, checked before it runs:
+### The feature plan
+
+With a table, one model call turns the findings into a plan of features and preprocessing, and you approve it together
+with the design. It is data, not code, and takes only these operations:
+
+| Operation | What it does |
+|---|---|
+| `lag`, `diff` | The value some rows before, and the difference with it |
+| `rolling_mean`, `rolling_std` | Over the last rows, the current one included |
+| `ratio` | One column divided by another |
+| `impute` | Fills gaps with a `median` or a `series_median` of training, or with `forward_fill` |
+| `clip` | Limits a column to two quantiles of training |
+
+- **Justified.** Each step cites a finding of the EDA. ADSL rejects a step if that finding says nothing about its columns.
+- **Causal.** Steps never look at a later row, learn only from training rows, stay inside each series and can never read
+  the target. Clipping and imputing go first; the other steps are computed from the result.
+- **One base, one variation per track.** A proposal names a `feature_set` of the plan and the engine writes its steps.
+- **Adjustable, but not the exclusions.** After a round, the expert or a redesign may choose another set or give its own
+  `steps`. The excluded columns, from your design file or from the approved plan, cannot change.
+
+With `--tracks`, `adsl approve <id> --note "..."` has the features and the design planned again. `--no-features` leaves
+the stage out. It is one call, or none extra when the team studies the data, because it takes the place of the agreement.
+If no valid plan comes out, the investigation goes on without it and says so. A design file can also give `steps`.
+
+Everything else is chosen from a fixed catalogue, checked before it runs:
 
 | Step | Options |
 |---|---|
 | Cleaning, training rows only | `drop_zero_runs`, `drop_flat_runs`, `drop_outliers` |
 | Gaps in the inputs | `impute`: `median`, `series_median`, `forward_fill` |
-| Features | `calendar`, `categorical`, `history` (usual target of a group, without the row's own period), `log_features`, `interactions`, `lags`, `rolling_windows`; `features` picks a subset |
+| Features | `calendar`, `categorical`, `history` (usual target of a group, without the row's own period; only in your design file, because it reads the target), `log_features`, `interactions`, `lags`, `rolling_windows`; `features` picks a subset |
 | Several series in one table | `series`: the columns that tell them apart |
 | Models | `hist_gradient_boosting`, `random_forest`, `extra_trees`, `ridge` |
 | Grid search, required in model proposals | `grid`: up to 12 combinations, chosen on the end of training, never on validation |

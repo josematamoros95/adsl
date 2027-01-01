@@ -1,15 +1,16 @@
 """The investigation state machine. State is saved after every stage.
 
-validate -> triage -> eda -> design -> approval -> execute -> evaluate -+-> critic -> report -> done
-                               ^                                        |
-                               +------------- redesign -----------------+
+validate -> triage -> eda -> features -> design -> approval -> execute -> evaluate -+-> critic -> report
+                                           ^                                        |
+                                           +------------- redesign -----------------+
 
 In a sweep the loop runs the user's variants instead, scored on validation data only. The best one is then
 run once more with the holdout, and only that run can be accepted.
 
 When the request asks for papers, the librarian (library.py) works after triage. With a table, the
-engine measures its training rows (eda) and then the team may study them (explore.py). Before the report, it
-writes what the next cycle should know, if there is one (cycles.py).
+engine measures its training rows (eda) and then the team may study them (explore.py); a plan of features
+follows from it (features.py). Before the report, the team writes what the next
+cycle should know, if there is one (cycles.py).
 
 With parallel tracks (tracks.py) every pass of the loop runs several experiments at once and an expert
 review of all of them, between evaluate and the next pass, takes the place of redesign.
@@ -19,6 +20,7 @@ Only measurements can lead to `accepted`; model failures and critic concerns can
 
 from __future__ import annotations
 
+import json
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -49,6 +51,7 @@ from adsl.llm.ledger import Ledger
 from adsl.orchestration import cycles
 from adsl.orchestration.approval import answer_problem
 from adsl.orchestration.explore import ExploreFlow
+from adsl.orchestration.features import FeatureFlow
 from adsl.orchestration.library import LibraryFlow
 from adsl.orchestration.lock import investigation_lock
 from adsl.orchestration.memory import MAX_INVESTIGATIONS, join, recall
@@ -81,6 +84,7 @@ class Engine:
         self.tracks = TrackFlow(self)
         self.library = LibraryFlow(self)
         self.explore = ExploreFlow(self)
+        self.features = FeatureFlow(self)
 
     # Public API ------------------------------------------------------------
 
@@ -151,7 +155,8 @@ class Engine:
         if state.stage is Stage.LIBRARY:
             state.library = None  # nothing was searched yet: write the searches again
         elif state.stage is Stage.APPROVAL:
-            state.iterations, state.stage = [], Stage.DESIGN  # nothing has run yet: plan again
+            # Nothing has run yet: plan again, the features too, because they were approved together.
+            state.iterations, state.features, state.stage = [], None, Stage.DESIGN
         else:
             state.reviews.pop()
 
@@ -245,6 +250,7 @@ class Engine:
             Stage.LIBRARY: self.library.step,
             Stage.EDA: self.explore.eda,
             Stage.EXPLORE: self.explore.step,
+            Stage.FEATURES: self.features.step,
             Stage.DESIGN: self._design,
             Stage.APPROVAL: self._approval,
             Stage.EXECUTE: self._execute,
@@ -259,6 +265,9 @@ class Engine:
                 if state.stage is Stage.DESIGN and (before := self.explore.next_stage(state)):
                     state.stage = before
                     self.store.save(state, "the data is measured before anyone plans")
+                if state.stage is Stage.DESIGN and (before := self.features.next_stage(state)):
+                    state.stage = before
+                    self.store.save(state, "the findings become a plan of features")
                 if state.stage is Stage.REPORT and state.retrospective is None and cycles.goes_on(state):
                     state.stage = Stage.RETROSPECTIVE
                     self.store.save(state, "the team writes what the next cycle should know")
@@ -609,13 +618,17 @@ class Engine:
         job_type = self.registry.get(design.job_type)
         params = self.registry.validate_params(design.job_type, design.parameters)
         fields = job_type.params_model.model_fields
-        changed = [n for n in job_type.user_params if getattr(params, n) != fields[n].default]
+        changed = [
+            n
+            for n in job_type.user_params
+            if getattr(params, n) != fields[n].get_default(call_default_factory=True)
+        ]
         found = [f"only the user's design file can set {', '.join(changed)}"] if changed else []
         return found + self.data_problems(state, job_type, params)
 
     def _ask_design(self, state: InvestigationState) -> ExperimentDesign:
         question = self.explore.question(state)
-        catalog = [self._describe(self.registry.get(name)) for name in self.job_names(state)]
+        catalog = [self._describe(self.registry.get(name), state) for name in self.job_names(state)]
         sections = [
             self._request_section(state),
             Section("metadata", "triage", state.triage.model_dump()),
@@ -625,10 +638,15 @@ class Engine:
         ]
 
         def complete(answer: ExperimentDesign) -> ExperimentDesign:
-            return answer.model_copy(update={"parameters": question | answer.parameters})
+            own = self.features.resolve(state, answer.parameters)
+            return answer.model_copy(update={"parameters": question | own})
 
         def problems(answer: ExperimentDesign) -> list[str]:
-            return self._model_design_problems(state, complete(answer)) + self.library.citation_problems(
+            try:
+                design = complete(answer)
+            except ValueError as exc:
+                return [str(exc)]
+            return self._model_design_problems(state, design) + self.library.citation_problems(
                 state, answer.papers
             )
 
@@ -656,7 +674,8 @@ class Engine:
 
         def problems(answer: Redesign) -> list[str]:
             try:
-                params = self.registry.validate_params(first.job_type, answer.parameters | kept)
+                own = self.features.resolve(state, answer.parameters)
+                params = self.registry.validate_params(first.job_type, own | kept)
             except ValueError as exc:
                 return [str(exc)]
             found = ["these parameters were already tried"] if params in tried else []
@@ -665,12 +684,13 @@ class Engine:
 
         sections = [
             self._request_section(state),
-            Section("metadata", "job_type", self._describe(self._job_type(state))),
+            Section("metadata", "job_type", self._describe(self._job_type(state), state)),
             self._history_section(state, holdout=False),
             *self.tracks.context(state),
         ]
         answer = self._gateway.ask("redesign", prompts.REDESIGN, sections, Redesign, problems=problems)
-        return first.model_copy(update=answer.model_dump() | {"parameters": answer.parameters | kept})
+        own = self.features.resolve(state, answer.parameters)
+        return first.model_copy(update=answer.model_dump() | {"parameters": own | kept})
 
     @staticmethod
     def _request_section(state: InvestigationState) -> Section:
@@ -688,14 +708,19 @@ class Engine:
             },
         )
 
-    @staticmethod
-    def _describe(job_type: JobType) -> dict:
+    def _describe(self, job_type: JobType, state: InvestigationState) -> dict:
+        """What a model may choose: nothing that belongs to the person or that the feature plan decides."""
         hidden = job_type.reference_metrics
+        schema = job_type.params_model.model_json_schema()
+        for name in (*job_type.user_params, *self.features.hidden(state)):
+            schema["properties"].pop(name, None)
+        used = json.dumps(schema["properties"])
+        schema["$defs"] = {k: v for k, v in schema.get("$defs", {}).items() if f"#/$defs/{k}" in used}
         return {
             "name": job_type.name,
             "description": job_type.description,
             "metrics": {k: m.direction for k, m in job_type.metrics.items() if k not in hidden},
-            "parameters_schema": job_type.params_model.model_json_schema(),
+            "parameters_schema": schema,
         }
 
     def _history_section(self, state: InvestigationState, *, holdout: bool) -> Section:

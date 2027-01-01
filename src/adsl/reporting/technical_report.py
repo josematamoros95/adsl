@@ -71,6 +71,7 @@ def render(
         parts += _results(state, language)
     parts += _basis(state, say)
     parts += _explored(state, say)
+    parts += _planned_features(state, say)
     learned = _learned(state, say)
     if learned:
         parts += [say("## Qué se aprendió", "## What was learned"), *learned]
@@ -256,6 +257,8 @@ def _explored(state: InvestigationState, say: Say) -> list[str]:
     brief = found.brief
     measured = _measured(found.facts or {}, say)
     if not brief:
+        if found.analysts and state.features and state.features.plan:
+            return [title, *measured]  # the feature plan closes the study
         why = found.problems[-1] if found.problems else say("solo se midió la tabla", "only measured")
         nobody = f"{say('Sin acuerdo del equipo', 'No agreement of the team')}: {_cell(why)}."
         return [title, *measured, nobody]
@@ -273,6 +276,23 @@ def _explored(state: InvestigationState, say: Say) -> list[str]:
         f"{len(found.answers)} measurements asked for and {len(found.doubts)} doubts of the critic.",
     )
     return [title, *measured, _cell(brief.summary), _bullets(lines), team]
+
+
+def _planned_features(state: InvestigationState, say: Say) -> list[str]:
+    """What the person approved with the design."""
+    work = state.features
+    if not work:
+        return []
+    title, plan = say("## Plan de variables", "## Feature plan"), work.plan
+    if not plan:
+        return [title, _cell(work.problems[-1]) if work.problems else ""]
+    lines = [f"**{say('Excluida', 'Excluded')} {e.column}:** {e.reason}" for e in plan.exclude]
+    lines += [f"**Base, {s.label}:** {s.reason}" for s in plan.base]
+    for one in plan.variations:
+        less = [f"{say('sin', 'without')} {plan.base[n - 1].label}" for n in one.without]
+        changes = "; ".join([*less, *(f"+ {s.label} ({s.reason})" for s in one.add)])
+        lines.append(f"**{one.name}:** {one.hypothesis} {changes}")
+    return [title, _cell(plan.summary), _bullets(lines)] if lines else [title, _cell(plan.summary)]
 
 
 def _measured(facts: dict, say: Say) -> list[str]:

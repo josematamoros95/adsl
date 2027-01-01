@@ -134,7 +134,7 @@ def test_training_options_and_the_baseline_choice(tmp_path):
         ctx = JobContext(params=p, seed=1, work_dir=tmp_path, datasets=(tmp_path / "drift.parquet",))
         found[known] = JOB.run(ctx).summary
     assert "baseline: previous value" in found[True] and "baseline: training mean" in found[False]
-    assert JOB.user_params == ("previous_value_known",)
+    assert JOB.user_params == ("previous_value_known", "history")
 
 
 def test_the_error_analysis_tells_an_offset_from_a_lack_of_signal(tmp_path):

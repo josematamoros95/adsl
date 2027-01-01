@@ -189,7 +189,7 @@ def test_the_team_classifies(tracked_lab, tmp_path):
     assert state.status is Status.AWAITING_APPROVAL, (state.reason, state.errors)
     state = engine.approve(str(state.request.investigation_id))
     assert state.status is Status.ACCEPTED, (state.reason, state.errors, state.exploration.problems)
-    assert state.exploration.brief and "worst_classes_recall" in state.failures
+    assert state.features.plan and "worst_classes_recall" in state.failures
     assert "SECRET" not in "".join(r.prompt for r in backend.requests)
 
 

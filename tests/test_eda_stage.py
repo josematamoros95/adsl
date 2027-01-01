@@ -185,7 +185,7 @@ def start(tracked_lab, tmp_path):
         go.engine = Engine(tracked_lab, "plant", go.backend)
         values = {"title": "T", "objective": "O", "profile": "plant", "datasets": [str(path)]}
         values |= {"target": "y", "time_column": "time", "explore": False, "max_llm_calls": 20}
-        values |= {"approval_required": True}
+        values |= {"approval_required": True, "features": "features" in (script or {})}
         return go.engine.start(InvestigationRequest(**(values | changes)), manual)
 
     go.lab = tracked_lab
@@ -255,7 +255,7 @@ def test_a_text_target_is_a_class(start):
 
 
 def test_the_team_still_studies_what_was_measured(start):
-    state = start(explore=True)
+    state = start(explore=True, features=False)
     stages = [r.stage for r in start.backend.requests]
     assert stages == ["triage", "explore", "explore", "explore", "doubts", "brief", "design"]
     assert state.exploration.brief and len(state.exploration.answers) == 1

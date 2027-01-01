@@ -253,6 +253,7 @@ def _train(p: Params, seed: int, table, x: pd.DataFrame, y, series, dates, end: 
     missing_share = x[train].isna().mean()
     features = [name for name in features if missing_share[name] < 1 and missing_share[name] <= p.max_missing]
     x = build.impute(x[features], series, train, p.impute)
+    x = build.apply_steps(x, series, train, p.steps)
     x = x.assign(**{name: dates[name] for name in (f"calendar {part}" for part in p.calendar)})
     created = {f"log {c}": np.log1p(x[c].clip(lower=0)) for c in p.log_features if c in x}
     created |= {f"{a} x {b}": x[a] * x[b] for a, b in p.interactions if a in x and b in x}
@@ -344,6 +345,8 @@ def fit(ctx: JobContext) -> JobOutput:
         for name in table.select_dtypes(include=["number", "bool"]).columns
         if not excluded(name) and name not in p.categorical
     ]
+    if wrong := build.not_numeric(p.steps, features):
+        raise ValueError(f"steps need numeric columns that are neither excluded nor categorical: {wrong}")
     raw = table[features].astype("float64").replace([np.inf, -np.inf], np.nan)
     y = table[p.target].to_numpy(dtype="float64")
     if p.target_transform == "log1p":

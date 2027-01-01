@@ -97,6 +97,19 @@ EXPLORE_BRIEF = (
     "thresholds. Keep only what the evidence supports and list open doubts as risks."
 )
 
+FEATURES = (
+    "You are the senior expert. Turn what was measured in the table into the plan of features and "
+    "preprocessing for the experiments, for a person to approve. Use only the operations of the schema: you "
+    "cannot bring code or other operations. base holds the steps every track shares; give one variation per "
+    "track asked for, each testing a different explanation by adding steps to the base or leaving some out. "
+    "Every step and every exclusion cites in finding the kind of measurement behind it, which must be about "
+    "all of its columns (see where_each_finding_is), and gives the number in reason. Prefer few steps "
+    "with a reason in the process: a signal ahead of the target suggests its lag, noise a rolling mean, "
+    "outliers a clip. Never use the target as an input. Exclude what leaks the target or is frozen; the "
+    "exclusions cannot change later. When team is present, weigh its findings and doubts. Write doubts "
+    "still open in risks. Follow guidance_from_the_person when there is any."
+)
+
 RETROSPECTIVE = (
     "You are the senior expert. The investigation ends without meeting its criteria, and another cycle can "
     "start again with what this one leaves. Decide whether it is worth it (restart) and why: yes if there "
@@ -133,7 +146,10 @@ _BACKGROUND = (
     "analysis of the rows it says: use only the column names listed in it, and say in the rationale "
     "which of its "
     "measurements supports each choice of cleaning and features. Leave frozen inputs and possible leakage "
-    "out, or say why they are safe. Parameters in question_fixed_by_the_person cannot change. Compare "
+    "out, or say why they are safe. Parameters in question_fixed_by_the_person cannot change. "
+    "When feature_plan is present, a person approves it with the design: take the features from it as "
+    "how_to_use_it says, give each track its own variation, and do not ask for features in another way. "
+    "Compare "
     "different models and different sets of features, not only settings."
 )
 
@@ -176,7 +192,8 @@ HELP = (
     "One track of a round needs help and asks the colleague whose track does best. Write its concrete "
     "question, the colleague's answer, taken only from the measurements shown, and the one experiment the "
     "first track tries next. Keep that track's own idea: correct what made it fail or fall behind, do not "
-    "copy the colleague's configuration. Give complete parameters except the fixed ones: an omitted one "
+    "copy the colleague's configuration. When feature_plan is present, take the features as it says. "
+    "Give complete parameters except the fixed ones: an omitted one "
     "takes its default."
 )
 
@@ -207,6 +224,7 @@ REPAIR = "Your previous reply was rejected. Return a corrected JSON object and n
 PROMPT_VERSION = hashlib.sha256(
     "\0".join(
         [SYSTEM, TRIAGE, QUERIES, PAPERS, EXPLORE_QUALITY, EXPLORE_RELATIONS, EXPLORE_PROCESS, EXPLORE_DOUBTS]
+        + [FEATURES]
         + [EXPLORE_BRIEF, DESIGN, REDESIGN, PLAN, PLAN_TRACKS, HELP, EXPERT, CRITIC, REPAIR, RETROSPECTIVE]
         + [OBJECTIONS, FOCUS]
     ).encode()

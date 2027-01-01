@@ -187,6 +187,46 @@ def impute(x: pd.DataFrame, series: np.ndarray, train: np.ndarray, how: str) -> 
     return x.assign(**filled.fillna(x.loc[train, gaps].median()))
 
 
+def apply_steps(x: pd.DataFrame, series: np.ndarray, train: np.ndarray, steps) -> pd.DataFrame:
+    """The declarative steps of a design. Rows are in time order; x has only numeric inputs, never the target.
+
+    Clipping, then imputing, change the columns; what the others add is computed from the result. Quantiles
+    and medians come from the training rows, and nothing looks at a later row.
+    """
+    for step in sorted((s for s in steps if s.op in ("clip", "impute")), key=lambda s: s.op):
+        names = [c for c in step.columns if c in x]  # one may have been dropped for its gaps
+        if not names:
+            continue
+        if step.op == "clip":
+            ends = x.loc[train, names].quantile([step.low, step.high])
+            x = x.assign(**{c: x[c].clip(ends[c].iloc[0], ends[c].iloc[1]) for c in names})
+        else:
+            x = x.assign(**impute(x[names], series, train, step.how))
+    added = {}
+    for step in steps:
+        names = [c for c in step.columns if c in x]
+        if not names or step.op in ("clip", "impute"):
+            continue
+        if step.op == "ratio":
+            if step.by in x:
+                added |= {f"{c} / {step.by}": x[c] / x[step.by].where(x[step.by] != 0) for c in names}
+            continue
+        groups, n = x[names].groupby(series), step.rows
+        if step.op in ("lag", "diff"):
+            past = groups.shift(n)
+            found, word = (past, "lag") if step.op == "lag" else (x[names] - past, "diff")
+        else:
+            word = step.op.removeprefix("rolling_")
+            window = groups.rolling(n, min_periods=2 if word == "std" else 1)
+            found = getattr(window, word)().reset_index(level=0, drop=True).reindex(x.index)
+        added |= {f"{c} {word} {n}": found[c] for c in names}
+    return pd.concat([x, pd.DataFrame(added, index=x.index)], axis=1) if added else x
+
+
+def not_numeric(steps, usable: list[str]) -> list[str]:
+    return sorted({name for step in steps for name in step.inputs()} - set(usable))
+
+
 def with_past(
     x: pd.DataFrame, y: np.ndarray, use: np.ndarray, series: np.ndarray | None, p: Params
 ) -> pd.DataFrame:
@@ -294,5 +334,6 @@ def unknown_columns(p: Params, columns: list[str]) -> list[str]:
     ]
     asked += [name for item in p.history for name in item.by if name not in CALENDAR]
     asked += [name for pair in p.interactions for name in pair]
+    asked += [name for step in p.steps for name in step.inputs()]
     known = {*columns, *(f"calendar {name}" for name in p.calendar)}
     return sorted({name for name in asked if name not in known})

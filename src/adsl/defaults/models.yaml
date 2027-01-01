@@ -17,6 +17,7 @@ routing:                       # stage -> model alias
   explore: reasoning           # the researchers who study the table
   doubts: reasoning            # the critic on what they found
   brief: reasoning             # what the team agrees on
+  features: reasoning          # the plan of features and preprocessing
   help: fast                   # a question between tracks
   design: reasoning
   redesign: reasoning

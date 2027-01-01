@@ -13,7 +13,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, model_validator
 
 from adsl.contracts.base import Strict
+from adsl.contracts.llm import FeatureStep
 from adsl.execution.job_types import JobContext, JobOutput, JobType, MetricSpec
+from adsl.jobs._steps import coherent, step_problems
 from adsl.jobs.table_profile import JOB as TABLE_PROFILE
 
 Rows = Annotated[int, Field(ge=1, le=500)]
@@ -78,6 +80,11 @@ class Params(Strict):
     rolling_windows: list[Rows] = Field(
         default_factory=list, max_length=4, description="trailing means of past_of over these rows"
     )
+    steps: list[FeatureStep] = Field(
+        default_factory=list,
+        max_length=20,
+        description="features and preprocessing from a closed list: causal, and learned from training only",
+    )
     features: list[Name] = Field(
         default_factory=list,
         max_length=60,
@@ -117,6 +124,7 @@ class Params(Strict):
             raise ValueError("group_column is for tables without a time_column")
         if (self.lags or self.rolling_windows) and not self.past_of:
             raise ValueError("lags and rolling_windows need past_of")
+        coherent(self)
         if wrong := sorted(set(self.grid) - set(TUNABLE[self.model])):
             raise ValueError(
                 f"grid: {self.model} cannot tune {wrong}; it can tune {list(TUNABLE[self.model])}"
@@ -145,6 +153,7 @@ def check(params: Params, columns: list[str], facts: dict | None = None) -> list
         problems.append(f"the table has no columns {unknown}")
     if params.target in params.named():
         problems.append("the target cannot be one of its own features")
+    problems += step_problems(params, columns, facts)
     if len(params.combinations()) < 2:
         problems.append(f"give a grid of 2 to {MAX_GRID} combinations for {list(TUNABLE[params.model])}")
     return problems

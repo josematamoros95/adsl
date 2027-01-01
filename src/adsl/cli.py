@@ -222,6 +222,12 @@ def run(
     explore: Annotated[
         bool, typer.Option(help="With a table: the team studies the EDA before planning (5 model calls).")
     ] = True,
+    features: Annotated[
+        bool,
+        typer.Option(
+            help="With a table: a plan of features from the EDA, approved with the design (1 call)."
+        ),
+    ] = True,
     cycles: Annotated[
         int,
         typer.Option(min=1, max=6, help="If rejected or inconclusive, start again with what was learned."),
@@ -285,7 +291,7 @@ def run(
             if variants
             else max(12, 3 * rounds + 6 if tracks else max_iterations + 5)
             + 2 * papers
-            + 7 * (explore and bool(dataset))
+            + (7 if explore else 2 * features) * bool(dataset)
             + 4 * (cycles > 1),
             max_runtime_minutes=max_minutes,
             approval_required=require_approval,
@@ -294,6 +300,7 @@ def run(
             pause_after_review=review,
             papers=papers,
             explore=explore,
+            features=features,
             cycles=cycles,
             autonomous=autonomous,
             project=project,

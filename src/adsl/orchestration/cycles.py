@@ -113,6 +113,7 @@ def carry_on(
         update={
             "outcome": outcome(state),
             "brief": found.brief if same and found else None,
+            "features": state.features.plan if same and state.features else None,
             "retrospective": state.retrospective if same else None,
             "objections": state.objections if same else [],
             "focus": state.focus if same else None,

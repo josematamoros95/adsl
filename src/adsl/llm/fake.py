@@ -45,8 +45,15 @@ DEMO_REPLIES: dict[str, list[dict]] = {
             "summary": "Canned offline agreement of the team.",
             "cleaning": ["Canned: drop long flat runs."],
             "relations": ["Canned: some inputs follow the target."],
-            "features": ["Canned: calendar and history."],
+            "features": ["Canned: calendar and lags."],
             "models": ["Canned: boosting, with a grid."],
+        }
+    ],
+    "features": [
+        {
+            "summary": "Canned offline feature plan: the inputs as they are.",
+            "base": [],
+            "risks": ["Canned: no model looked at the findings."],
         }
     ],
     "design": [

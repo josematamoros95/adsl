@@ -4,7 +4,8 @@ The EDA is a stage of its own for tables: the engine measures the training rows,
 planner always receives that profile. It needs to know the target, the time column and the split first, from
 the design file or from the request, because they say which rows are for training.
 
-Then the team studies it, unless the request says no. Three researchers read those measurements one after
+Then the team studies it, unless the request says no. With a feature plan (features.py), that plan is the
+agreement and there is no other. Three researchers read those measurements one after
 another, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions
 the findings with the answers at hand, and the expert writes what the team agrees on: what to clean, which
 relations matter and which features to try. The planner, the expert and later rounds receive that agreement.
@@ -124,7 +125,8 @@ class ExploreFlow:
             return {}
         given = {"target": state.request.target, "time_column": state.request.time_column}
         defaults = job_type.params_model.model_validate(given).model_dump()
-        return {k: v for k, v in defaults.items() if k in SPLIT_PARAMS}
+        fixed = {k: v for k, v in defaults.items() if k in SPLIT_PARAMS}
+        return fixed | self.engine.features.exclusions(state)
 
     def job_type(self, state: InvestigationState) -> JobType | None:
         """The only one a plan may use: each kind of target has its own split."""
@@ -133,7 +135,7 @@ class ExploreFlow:
             return None
         return next((t for t in self._tabular() if _task(t) == facts["task"]), None)
 
-    def _may_send(self) -> bool:
+    def may_send(self) -> bool:
         policy = self.engine.profile.data_policy
         return policy.llm_enabled and "metrics" in policy.allowed_payload
 
@@ -149,7 +151,7 @@ class ExploreFlow:
         if not state.manual_design and not self.job_type(state):
             reason = f"the profile has no job type for a {found.facts['task']} target"
             return self.engine._conclude(state, Status.NEEDS_REVIEW, reason, critic=False)
-        team = state.request.explore and not state.variants and self._may_send()
+        team = state.request.explore and not state.variants and self.may_send()
         message = f"{found.facts['rows']} training rows measured; validation and holdout were not read"
         return (Stage.EXPLORE if team else Stage.DESIGN), message
 
@@ -161,7 +163,7 @@ class ExploreFlow:
         if found.facts is None:
             return Stage.DESIGN, f"the data could not be explored: {found.problems[-1]}"
         self.engine.store.save(state, "the data was measured")
-        if state.variants or not self._may_send():
+        if state.variants or not self.may_send():
             return Stage.DESIGN, "the data was measured; nobody else plans this investigation"
         if self.engine._gateway.remaining_calls() < CALLS + CALLS_FOR_THE_REST:
             found.problems.append("not enough calls for the team to study the table")
@@ -173,7 +175,7 @@ class ExploreFlow:
                 return self.engine._llm_stopped(state, exc)
             found.problems.append(redact(f"the study was cut short: {exc}", 500))
             return Stage.DESIGN, found.problems[-1]
-        return Stage.DESIGN, f"{sum(len(a.findings) for a in found.analysts)} findings, agreed by the team"
+        return Stage.DESIGN, f"{sum(len(a.findings) for a in found.analysts)} findings of the team"
 
     def _study(self, state: InvestigationState, found: Exploration) -> None:
         engine, gateway = self.engine, self.engine._gateway
@@ -191,7 +193,7 @@ class ExploreFlow:
             *engine.tracks.context(state, brief=False),
         ]
         for name, instructions in ANALYSTS.items():
-            sections = [*shared, Section("metrics", "colleagues_so_far", self._talk(found))]
+            sections = [*shared, Section("metrics", "colleagues_so_far", self.talk(found))]
             answer = gateway.ask("explore", instructions, sections, DataFindings, problems=problems)
             found.analysts.append(Analyst(name=name, **answer.model_dump()))
             engine.store.save(
@@ -205,19 +207,24 @@ class ExploreFlow:
             found.answers = self._measure(state, "exploration-answers", questions) or []
             engine.store.save(state, f"{len(found.answers)} of {len(questions)} questions were measured")
 
-        talk = Section("metrics", "team", self._talk(found) | {"answers": found.answers})
+        talk = Section("metrics", "team", self.talk(found))
         doubts = gateway.ask("doubts", prompts.EXPLORE_DOUBTS, [*shared, talk], DataDoubts)
         found.doubts = doubts.doubts
         engine.store.save(state, f"the critic raised {len(found.doubts)} doubts")
 
-        talk = Section("metrics", "team", talk.data | {"doubts_of_the_critic": found.doubts})
+        if engine.features.wanted(state):
+            return  # the feature plan closes the study: it is what the team agrees on
+        talk = Section("metrics", "team", self.talk(found))
         found.brief = gateway.ask("brief", prompts.EXPLORE_BRIEF, [*shared, talk], DataBrief)
 
     @staticmethod
-    def _talk(found: Exploration) -> dict:
-        return {
+    def talk(found: Exploration) -> dict:
+        """What the team has said so far."""
+        said = {
             a.name: a.model_dump(include={"findings", "questions"}, exclude_none=True) for a in found.analysts
         }
+        said |= {"answers": found.answers} if found.answers else {}
+        return said | ({"doubts_of_the_critic": found.doubts} if found.doubts else {})
 
     def _measure(self, state: InvestigationState, folder: str, questions: list) -> dict | list | None:
         engine, request = self.engine, state.request
@@ -264,7 +271,7 @@ class ExploreFlow:
     def section(self, state: InvestigationState) -> list[Section]:
         """What later proposals receive: the profile of the EDA and the agreement, if the team wrote one."""
         found = state.exploration
-        if not found or not found.facts or not self._may_send():
+        if not found or not found.facts or not self.may_send():
             return []
         facts = found.facts
         table = {
