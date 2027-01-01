@@ -30,7 +30,7 @@ from adsl.contracts.result import Diagnostics
 from adsl.execution.evaluator import evaluate
 from adsl.execution.job_types import JobType
 from adsl.llm import prompts
-from adsl.llm.base import LLMError
+from adsl.llm.base import LLMError, PromptTooLong
 from adsl.llm.gateway import Section
 from adsl.orchestration.library import LibraryFlow
 
@@ -142,6 +142,8 @@ class TrackFlow:
                 return self._without_expert(state)
             try:
                 answer = self._ask_expert(state, current)
+            except PromptTooLong:  # what was measured is still good
+                return self._without_expert(state, "the experiments no longer fit in an expert review")
             except LLMError as exc:
                 return self.engine._llm_stopped(state, exc)
             note = state.notes[-1] if state.notes else None
@@ -168,8 +170,9 @@ class TrackFlow:
             return self.engine._conclude(state, Status.NEEDS_REVIEW, reason, critic=True)
         return self._nothing_passed(state, f"no track met the criteria in {current} round(s)")
 
-    def _without_expert(self, state: InvestigationState) -> tuple[Stage, str]:
-        limit = "no calls or time left for another expert review"
+    def _without_expert(
+        self, state: InvestigationState, limit: str = "no calls or time left for another expert review"
+    ) -> tuple[Stage, str]:
         passed = self._passed(state)
         if not passed:
             return self._nothing_passed(state, f"{limit}; no track met the criteria")
@@ -322,7 +325,7 @@ class TrackFlow:
                     "active_tracks": sorted(active),
                     "iterations_that_passed_validation": passed,
                     "fixed_parameters": fixed,
-                    "job_type": engine._describe(job_type, state),
+                    "job_type": engine._describe(job_type, state, fixed),
                     "consultations": [c.model_dump() for c in state.consultations],
                 },
             ),
@@ -361,7 +364,9 @@ class TrackFlow:
 
         sections = [
             engine._request_section(state),
-            Section("metadata", "job_type", engine._describe(job_type, state) | {"fixed_parameters": fixed}),
+            Section(
+                "metadata", "job_type", engine._describe(job_type, state, fixed) | {"fixed_parameters": fixed}
+            ),
             Section(
                 "metrics",
                 "consultation",

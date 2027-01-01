@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
@@ -744,11 +744,14 @@ class Engine:
             },
         )
 
-    def _describe(self, job_type: JobType, state: InvestigationState) -> dict:
-        """What a model may choose: nothing that belongs to the person or that the feature plan decides."""
+    def _describe(self, job_type: JobType, state: InvestigationState, fixed: Iterable[str] = ()) -> dict:
+        """What a model may choose: nothing that belongs to the person or that the feature plan decides.
+
+        `fixed`: parameters that the prompt already gives with their value.
+        """
         hidden = job_type.reference_metrics
         schema = job_type.params_model.model_json_schema()
-        for name in (*self.reserved(state, job_type), *self.features.hidden(state)):
+        for name in (*self.reserved(state, job_type), *self.features.hidden(state), *fixed):
             schema["properties"].pop(name, None)
         used = json.dumps(schema["properties"])
         schema["$defs"] = {k: v for k, v in schema.get("$defs", {}).items() if f"#/$defs/{k}" in used}
@@ -756,7 +759,7 @@ class Engine:
             "name": job_type.name,
             "description": job_type.description,
             "metrics": {k: m.direction for k, m in job_type.metrics.items() if k not in hidden},
-            "parameters_schema": schema,
+            "parameters_schema": without_titles(schema),
         }
 
     def _history_section(self, state: InvestigationState, *, holdout: bool) -> Section:
@@ -773,7 +776,7 @@ class Engine:
                 "parameters": i.result.parameters,
                 "status": i.result.status,
                 "error_kind": i.result.error_kind,
-                "metrics": {k: v for k, v in i.result.metrics.items() if k not in hidden},
+                "metrics": {k: float(f"{v:.5g}") for k, v in i.result.metrics.items() if k not in hidden},
                 "summary": i.result.summary,
                 "decision": i.evaluation.decision,
                 "checks": i.evaluation.checks,
@@ -821,6 +824,24 @@ class Engine:
             "variants": tried,
             "final": final,
         }
+
+
+def without_titles(schema: dict) -> dict:
+    """pydantic titles every field with its own name, which only makes prompts longer."""
+
+    def clean(node, names: bool = False):
+        if isinstance(node, list):
+            return [clean(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        # Inside properties and $defs the keys are names, and one of them may be "title".
+        return {
+            k: clean(v, names=not names and k in ("properties", "$defs"))
+            for k, v in node.items()
+            if names or k != "title"
+        }
+
+    return clean(schema)
 
 
 def recover_interrupted(store: Store) -> list[str]:

@@ -46,6 +46,10 @@ class CallsNotAllowed(StopRun):
     kind = "not_allowed"
 
 
+class PromptTooLong(CallsNotAllowed):
+    """Even with less detail, the context does not fit the data policy."""
+
+
 @dataclass(frozen=True)
 class BackendRequest:
     stage: str

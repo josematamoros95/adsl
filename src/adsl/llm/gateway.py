@@ -22,6 +22,7 @@ from adsl.llm.base import (
     InvalidOutput,
     LLMBackend,
     LLMError,
+    PromptTooLong,
     QuotaExhausted,
     TransientError,
 )
@@ -120,7 +121,9 @@ class Gateway:
         context = re.sub("</(?=context)", r"<\\/", context, flags=re.IGNORECASE)
         schema = json.dumps(output.model_json_schema())
         prompt = f"{instructions}\n\n<context>\n{context}\n</context>\n\nJSON Schema of your reply:\n{schema}"
-        shorter = _shorter(sections) if len(prompt) > self.policy.max_prompt_chars else None
+        # A repair sends the same prompt with the rejected reply, and both must fit.
+        full = len(prompt) > self.policy.max_prompt_chars * (1 - ROOM_TO_REPAIR)
+        shorter = _shorter(sections) if full else None
         if shorter:
             return self._render(instructions, shorter, output)
         self._check_prompt(prompt)
@@ -136,7 +139,7 @@ class Gateway:
 
     def _check_prompt(self, prompt: str) -> None:
         if len(prompt) > self.policy.max_prompt_chars:
-            raise CallsNotAllowed(f"prompt has {len(prompt)} characters, over the policy limit")
+            raise PromptTooLong(f"prompt has {len(prompt)} characters, over the policy limit")
         if contains_secret(prompt):
             raise CallsNotAllowed("prompt looks like it contains a credential")
 
@@ -202,15 +205,21 @@ class Gateway:
         raise AssertionError("unreachable")
 
 
+ROOM_TO_REPAIR = 0.15  # of the longest prompt
 KEPT_COLUMNS = 10  # a table is never told with fewer
+KEPT_SUMMARIES = 3  # of the latest experiments
+# Lists with the most important first, and how many always stay.
+DETAILS = (("where_the_best_fails", "worst_series", 2), ("table", "relations_with_the_target", 8))
 
 
 def _shorter(sections: list[Section]) -> list[Section] | None:
     """The same with less detail, or None if nothing else can go.
 
     First the older half of the experiments of earlier investigations: their lessons stay, because a long
-    line of cycles must not end when its memory no longer fits. Then the description of half of the columns of
-    a wide table, which keep their names, and at last half of those names. What was found in them stays.
+    line of cycles must not end when its memory no longer fits. Then the written summary and the checks of the
+    oldest experiments of this one, whose parameters and metrics stay, and half of the long lists of details.
+    Then the description of half of the columns of a wide table, which keep their names, and half of those
+    names. What was found in them stays. At last, the summary of every experiment but the latest.
     """
 
     def replaced(number: int, data: dict) -> list[Section]:
@@ -221,6 +230,27 @@ def _shorter(sections: list[Section]) -> list[Section] | None:
     if old := data.get("experiments"):
         less = {"experiments": old[len(old) // 2 + 1 :], "older_experiments": "left out"}
         return replaced(number, data | less)
+    number, data = held.get("experiments", (0, {}))
+    tried = data.get("iterations") or []
+
+    def without_summary(kept: int) -> list[Section] | None:
+        """The oldest experiment that still has one loses it, if it is not among the latest `kept`."""
+        where, all_of_them = held.get("experiments", (0, {}))
+        first = next((n for n, one in enumerate(tried[:-kept]) if "summary" in one), None)
+        if first is None:
+            return None
+        short = {k: v for k, v in tried[first].items() if k not in ("summary", "checks")}
+        if "metrics" in short:  # every experiment has the same baseline, and the latest ones tell it
+            named = short["metrics"].items()
+            short["metrics"] = {k: v for k, v in named if not k.startswith("baseline_")}
+        return replaced(where, all_of_them | {"iterations": [*tried[:first], short, *tried[first + 1 :]]})
+
+    if shorter := without_summary(KEPT_SUMMARIES):
+        return shorter
+    for title, name, least in DETAILS:
+        number, data = held.get(title, (0, {}))
+        if len(listed := data.get(name) or []) > least:
+            return replaced(number, data | {name: listed[: max(least, len(listed) // 2)]})
     number, data = held.get("table", (0, {}))
     columns, others = data.get("columns") or [], data.get("other_columns") or []
     if len(columns) > KEPT_COLUMNS:
@@ -231,7 +261,7 @@ def _shorter(sections: list[Section]) -> list[Section] | None:
         keep = len(others) // 2
         left = data.get("columns_not_listed", 0) + len(others) - keep
         return replaced(number, data | {"other_columns": others[:keep], "columns_not_listed": left})
-    return None
+    return without_summary(1)
 
 
 def _strip_fence(text: str) -> str:

@@ -17,6 +17,7 @@ from adsl.execution.job_types import JobContext
 from adsl.jobs import _tabular_features as build
 from adsl.jobs import competition as jobs
 from adsl.jobs import table_profile, tabular_regression
+from adsl.llm.base import PromptTooLong
 from adsl.llm.fake import FakeBackend
 from adsl.orchestration.competition import join_problems
 from adsl.orchestration.engine import Engine, RequestError
@@ -405,6 +406,41 @@ def test_the_team_is_seen_joining_and_predicting(compete, monkeypatch):
     assert [s[0] for s in seen[Stage.SUBMISSION]][-3:] == [
         f"prediciendo las filas de test: {n} de 2 partes" for n in range(3)
     ]
+
+
+def test_a_long_search_still_fits_in_the_prompt_of_the_expert(compete, monkeypatch):
+    """Found with a table as wide as ASHRAE: the first review did not fit, and the search ended there."""
+    policy = {"llm_enabled": True, "allowed_payload": ["metadata", "metrics"], "max_prompt_chars": 25000}
+
+    def narrow(engine):
+        engine.profile = engine.profile.model_copy(
+            update={"data_policy": engine.profile.data_policy.model_validate(policy)}
+        )
+
+    def again(n):
+        step = PLAN["tracks"][0] | {"parameters": GOOD | {"n_estimators": 40 + n}}
+        return (
+            FINISH
+            | {"decision": "continue", "chosen_iteration": None, "next_steps": [step]}
+            | {"stopped": [{"track": "Plain", "reason": "R"}] if n == 1 else []}
+        )
+
+    expert = [*(again(n) for n in range(1, 6)), FINISH]
+    state = compete({"expert": expert}, engine=narrow, max_rounds=6)
+    assert state.status is Status.ACCEPTED, state.reason
+    prompts = [r.prompt for r in compete.backend.requests if r.stage == "expert"]
+    assert len(prompts) == 6 and max(map(len, prompts)) <= 25000
+    context = json.loads(prompts[-1].split("<context>")[1].split("</context>")[0])
+    tried = context["experiments"]["iterations"]
+    assert len(tried) == 7 and all("rmse" in i["metrics"] for i in tried)
+    assert "summary" not in tried[0] and "summary" in tried[-1]
+
+
+def test_the_best_is_confirmed_when_the_review_does_not_fit(compete):
+    state = compete({"expert": [PromptTooLong("prompt has 40000 characters")]})
+    assert state.status is Status.ACCEPTED and "no longer fit" in str(
+        [e["message"] for e in compete.engine.store.events(str(state.request.investigation_id))]
+    )
 
 
 def test_what_a_competition_does_not_take(compete, made):

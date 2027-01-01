@@ -56,6 +56,10 @@ _MESSAGES = [
         r"no calls or time left for another expert review",
         "no quedan llamadas o tiempo para otra revisión experta",
     ),
+    (
+        r"the experiments no longer fit in an expert review",
+        "los experimentos ya no caben en una revisión experta",
+    ),
     (r"no track met the criteria", "ninguna vía cumplió los criterios"),
     (r"best of (\d+) variants \((.*?)\): ", r"la mejor de \1 variantes (\2): "),
     (r"not met on validation data: ", "no se cumple en validación: "),
