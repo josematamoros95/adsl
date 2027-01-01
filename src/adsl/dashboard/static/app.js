@@ -5,8 +5,8 @@
 const POLL_MS = 2000;
 const LIVE_POLL_MS = 1000;
 const STAGE_NAMES = {
-  validate_request: "Validate", triage: "Triage", library: "Papers", eda: "EDA", explore_data: "Explore", features: "Features", design: "Design", approval_gate: "Approval",
-  execute_job: "Execute", evaluate_result: "Evaluate", expert_review: "Expert", critic_review: "Critic", retrospective: "Lessons", report: "Report",
+  validate_request: "Validate", triage: "Triage", prepare_tables: "Tables", library: "Papers", eda: "EDA", explore_data: "Explore", features: "Features", design: "Design", approval_gate: "Approval",
+  execute_job: "Execute", evaluate_result: "Evaluate", expert_review: "Expert", critic_review: "Critic", submission: "Submission", retrospective: "Lessons", report: "Report",
   done: "Done",
 };
 const LOOP = ["design", "approval_gate", "execute_job", "evaluate_result", "expert_review"];
@@ -219,9 +219,9 @@ const DOING = {
   idle: ["esperando tarea", "waiting for a task"],
 };
 const NOW = {
-  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], library: ["buscando papers", "searching papers"], eda: ["midiendo los datos", "measuring the data"], explore_data: ["estudiando los datos", "studying the data"], features: ["planificando variables", "planning features"], design: ["planificando", "planning"],
+  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], prepare_tables: ["uniendo las tablas", "joining the tables"], library: ["buscando papers", "searching papers"], eda: ["midiendo los datos", "measuring the data"], explore_data: ["estudiando los datos", "studying the data"], features: ["planificando variables", "planning features"], design: ["planificando", "planning"],
   approval_gate: ["por aprobar", "to approve"], execute_job: ["corriendo", "running"], evaluate_result: ["midiendo", "measuring"],
-  expert_review: ["en decisión experta", "expert deciding"], critic_review: ["en crítica", "under review"], retrospective: ["sacando lecciones", "drawing lessons"],
+  expert_review: ["en decisión experta", "expert deciding"], critic_review: ["en crítica", "under review"], submission: ["prediciendo el test", "predicting the test rows"], retrospective: ["sacando lecciones", "drawing lessons"],
   report: ["escribiendo informe", "writing the report"],
 };
 
@@ -257,10 +257,10 @@ function liveBoard(d) {
   const pending = d.queue.filter((r) => r.status === "pending");
   return [
     { name: tr("En cola", "Queued"), color: "#9aa7b4", cards: pending.map((r) => ({ title: r.title, detail: `${tr("turno", "number")} ${r.id}` })) },
-    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "library", "eda", "explore_data", "features", "design") },
+    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "prepare_tables", "library", "eda", "explore_data", "features", "design") },
     { name: tr("Tu aprobación", "Your approval"), color: "#f0b429", cards: d.waiting.map((r) => ({ id: r.id, title: r.title, detail: tr("te espera a ti", "it waits for you") })) },
     { name: tr("Experimentos", "Experiments"), color: "#2fa58a", cards: doing("approval_gate", "execute_job", "evaluate_result") },
-    { name: tr("Revisión", "Review"), color: "#8a63c9", cards: doing("expert_review", "critic_review", "retrospective", "report", "done") },
+    { name: tr("Revisión", "Review"), color: "#8a63c9", cards: doing("expert_review", "critic_review", "submission", "retrospective", "report", "done") },
     { name: tr("Terminado", "Done"), color: "#7f8c99", cards: d.ended.map((r) => ({
       id: r.id, title: r.title, ...(OUTCOMES[r.status] || { detail: label(r.status) }) })) },
   ];
@@ -864,6 +864,22 @@ function profilePanel(p) {
       .map((r) => [r.column, num(r.inside_series ?? r.overall ?? r.separation)])));
 }
 
+function competitionPanel(c) {
+  const p = c.prepared;
+  return panel("Competition",
+    c.submission ? el("div", { class: "notice" }, el("p", {}, `Submission ready, made with iteration ${c.iteration}. Upload this file yourself:`),
+      el("code", { class: "command" }, c.submission))
+      : el("p", {}, p && c.iteration ? `Predicting the test rows: ${c.parts_done} of ${p.parts} parts.` : p ? "The search is running; the submission comes after the verdict." : "Preparing the tables."),
+    c.problems.length > 0 && el("div", { class: "notice warning" }, el("ul", {}, c.problems.map((t) => el("li", {}, t)))),
+    el("p", { class: "muted" }, `Metric: ${c.metric}. Goal: ${c.goal ? `at most ${num(c.goal)}` : "better than always predicting the mean"}.`),
+    c.tables.length > 0 && table(["Table", "Part", "Rows"], c.tables.map((t) => [t.name, label(t.role), num(t.rows)])),
+    c.joins.length > 0 && [el("h4", {}, "Joins"), table(["Table", "By", "Why"], c.joins.map((j) => [
+      j.table_for_test ? `${j.table} / ${j.table_for_test}` : j.table, j.on.join(", "), j.reason]))],
+    c.left_out.length > 0 && el("p", { class: "muted" }, `Not joined: ${c.left_out.join("; ")}`),
+    p && el("p", { class: "muted" }, `The search uses one of ${p.parts} parts${p.kept_together ? `, with every ${p.kept_together} whole` : ""}. Validation and holdout: ${p.split === "weeks" ? "whole weeks of every season" : "the last rows"}.`
+      + (p.left_out_because_test_lacks_them.length ? ` Left out because the test table lacks them: ${p.left_out_because_test_lacks_them.join(", ")}.` : "")));
+}
+
 function featuresPanel({ plan: p, problems }) {
   const list = (items) => el("ul", {}, items.map((t) => el("li", {}, t)));
   if (!p) return panel("Feature plan", list(problems));
@@ -1017,6 +1033,7 @@ function renderDetail(d) {
   sync(primary, [
     d.chart && item("chart", { chart: d.chart, width }, chartPanel),
     d.reviews.length > 0 && item("reviews", { reviews: d.reviews, tracks: d.chart.tracks }, reviewsPanel),
+    s.competition && item("competition", s.competition, competitionPanel),
     s.features && item("features", s.features, featuresPanel),
     d.consultations.length > 0 && item("consultations", d.consultations, consultationsPanel),
     d.sweep && item("sweep", d.sweep, leaderboard),

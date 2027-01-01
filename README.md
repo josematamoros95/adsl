@@ -23,7 +23,7 @@ approve the plan and get a one-page report with a verdict you can audit.
 
 [Requirements](#requirements) | [Install](#install) | [Set up](#set-up) | [First investigation](#your-first-investigation) |
 [Everyday use](#everyday-use) | [The live page](#the-live-page) | [How it works](#how-it-works) |
-[Token usage](#token-usage) | [Memory use](#memory-use) | [Reference](#reference) | [Troubleshooting](#troubleshooting) |
+[Competitions](#competitions) | [Token usage](#token-usage) | [Memory use](#memory-use) | [Reference](#reference) | [Troubleshooting](#troubleshooting) |
 [Development](#development) | [License and credits](#license-and-credits)
 
 ## Requirements
@@ -527,6 +527,38 @@ Everything else is chosen from a fixed catalogue, checked before it runs:
 | Grid search, required in model proposals | `grid`: up to 12 combinations, chosen on the end of training, never on validation |
 
 `target_transform: log1p` in the design file measures everything on log(1 + target), so `rmse` is the RMSLE.
+
+## Competitions
+
+`adsl kaggle` takes a folder with the CSV files of a competition and ends in a `submission.csv`, without stopping:
+
+```powershell
+adsl kaggle C:\data\ashrae --target meter_reading --metric rmsle --about "Hourly energy use of 1,449 buildings."
+```
+
+The folder needs `train.csv`, `test.csv` and one file with `submission` in its name; any other CSV is a table that
+may be joined. You download the data and upload the result: ADSL never contacts Kaggle.
+
+1. **Tables.** A model says how to join them, from names, kinds and counts. ADSL refuses a join that would repeat a
+   row, leaves out the columns that `test.csv` lacks and cuts the data in parts of about a million rows that keep
+   each group (a building, a shop) whole.
+2. **Search.** EDA, feature plan, parallel tracks and expert work as always, on the first part.
+3. **Submission.** After the verdict, the best experiment is trained again on every part, with nothing hidden, and
+   predicts its test rows. The file is written only if every id of the sample has exactly one finite prediction. It
+   is made even when the criteria were not met; the report says which experiment is behind it.
+
+What is different from a normal investigation:
+
+- Starting the command approves the plan. Criteria stay frozen, the holdout stays hidden, and the limits of calls,
+  memory and time stay the same.
+- A model may use `history`, the usual level of the target in a group. It is learned from training rows only.
+- When the test rows cover seasons that the end of training does not show, validation and the holdout are whole weeks
+  spread over training (`split: weeks`). The model also learns from later weeks, so the local error may be optimistic.
+- The criterion is your `--goal` or, without one, the error of always predicting the mean. It is only a minimum.
+
+It works for numeric targets judged by `rmsle`, `rmse` or `mae`. The first run creates the profile `kaggle-<folder>`,
+which lets models see names of tables and columns, and metrics. `--team` adds the three researchers, and `--queue`
+leaves the run for `adsl work`.
 
 ## Kinds of data
 

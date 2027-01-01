@@ -44,6 +44,25 @@ def time_cuts(times: pd.Series, validation: float, holdout: float) -> tuple[int,
     return first, second
 
 
+def weeks(times: pd.Series) -> np.ndarray:
+    """The number of the week of each row, from the day of the first one."""
+    return ((times - times.iloc[0].normalize()).dt.days // 7).to_numpy("int64")
+
+
+def split_rows(times: pd.Series, p) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Positions of the training, validation and holdout rows. Jobs and the EDA share it.
+
+    With split=weeks, whole weeks of every season are hidden: multiples of the golden ratio spread them
+    evenly whatever the fractions are. Otherwise, the last rows are.
+    """
+    if p.split == "weeks":
+        place = weeks(times) * 0.6180339887498949 % 1
+        hidden, judged = place < p.holdout_fraction, place < p.holdout_fraction + p.validation_fraction
+        return np.flatnonzero(~judged), np.flatnonzero(judged & ~hidden), np.flatnonzero(hidden)
+    first, second = time_cuts(times, p.validation_fraction, p.holdout_fraction)
+    return np.arange(first), np.arange(first, second), np.arange(second, len(times))
+
+
 def earlier_periods(times: pd.Series, first: int, size: int, periods: int) -> list[slice]:
     """Validation periods before the main one, as long as it and with at least half as much to train on."""
     found, end = [], first

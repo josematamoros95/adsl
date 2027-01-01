@@ -69,6 +69,7 @@ def render(
         )
     if state.iterations:
         parts += _results(state, language)
+    parts += _competition(state, say)
     parts += _basis(state, say)
     parts += _explored(state, say)
     parts += _planned_features(state, say)
@@ -276,6 +277,51 @@ def _explored(state: InvestigationState, say: Say) -> list[str]:
         f"{len(found.answers)} measurements asked for and {len(found.doubts)} doubts of the critic.",
     )
     return [title, *measured, _cell(brief.summary), _bullets(lines), team]
+
+
+def _competition(state: InvestigationState, say: Say) -> list[str]:
+    """Where the submission is and how it was made."""
+    work = state.competition
+    if not work:
+        return []
+    title = say("## Concurso", "## Competition")
+    lines = []
+    if work.submission:
+        lines.append(
+            say(
+                f"**Archivo para subir:** `{work.submission}`, hecho con la iteración {work.iteration}, "
+                "entrenada de nuevo con todas las filas. ADSL no lo sube.",
+                f"**File to upload:** `{work.submission}`, made with iteration {work.iteration}, trained "
+                "again on every row. ADSL does not upload it.",
+            )
+        )
+    else:
+        why = work.problems[-1] if work.problems else say("no hubo experimento que usar", "no experiment")
+        lines.append(f"**{say('Sin archivo de envío', 'No submission')}:** {why}")
+    for join in work.plan.joins if work.plan else []:
+        lines.append(f"**{say('Unión', 'Join')} {join.table}** ({', '.join(join.on)}): {join.reason}")
+    done = work.prepared
+    if done and done["parts"] > 1:
+        lines.append(
+            say(
+                f"La búsqueda, la validación y el holdout usaron 1 de {done['parts']} partes de los datos; "
+                "cada parte tiene después su propio modelo.",
+                f"The search, validation and the holdout used 1 of {done['parts']} parts of the data; each "
+                "part then has a model of its own.",
+            )
+        )
+    if done and done["split"] == "weeks":
+        lines.append(
+            say(
+                "Validación y holdout son semanas completas repartidas en el entrenamiento. El modelo "
+                "también aprende de semanas posteriores, así que el error local puede ser optimista.",
+                "Validation and the holdout are whole weeks spread over training. The model also learns from "
+                "later weeks, so the local error may be optimistic.",
+            )
+        )
+    if done and (lost := done["left_out_because_test_lacks_them"]):
+        lines.append(f"**{say('Columnas que test no tiene', 'Columns that test lacks')}:** {', '.join(lost)}")
+    return [title, _bullets(lines)]
 
 
 def _planned_features(state: InvestigationState, say: Say) -> list[str]:

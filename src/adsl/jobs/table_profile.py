@@ -25,6 +25,7 @@ class Params(Strict):
     exclude: list[str] = Field(default_factory=list)
     validation_fraction: float = Field(default=0.2, ge=0.05, le=0.4)
     holdout_fraction: float = Field(default=0.2, ge=0.05, le=0.4)
+    split: Literal["time", "weeks"] = "time"
     validation_periods: int = Field(default=1, ge=1, le=5)
     target_transform: Literal["none", "log1p"] = "none"
     series: list[str] = Field(default_factory=list)

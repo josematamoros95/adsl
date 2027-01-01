@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 import webbrowser
@@ -109,6 +110,12 @@ def _show(state: InvestigationState) -> None:
         _echo(f"error:         {error}")
     if state.mlflow_run_id:
         _echo(f"mlflow run:    {state.mlflow_run_id}")
+    if work := state.competition:
+        _echo(
+            f"submission:    {work.submission or 'none; ' + (work.problems or ['it did not get there'])[-1]}"
+        )
+        if work.submission:
+            _echo(f"made with:     iteration {work.iteration}; upload the file yourself")
     if state.report_path:
         _echo(f"report:        {state.report_path}")
     for record in state.reviews:
@@ -260,6 +267,8 @@ def run(
         prior = _load(lab, follow)
         if prior.status is Status.RUNNING:
             raise _fail("that investigation is still running")
+        if prior.request.competition:
+            raise _fail("a competition is not followed: run 'adsl kaggle' again, with --project to learn")
         profile = profile or prior.request.profile
         dataset = dataset or prior.request.datasets
         project = project or prior.request.project
@@ -339,6 +348,81 @@ def _follow_up(lab: Lab, prior: InvestigationState, profile: str, offline: bool)
         except (ConfigError, RegistryError) as exc:
             raise _fail(exc) from None
     return carry_on(prior, job_type, offline=offline)
+
+
+@app.command()
+def kaggle(
+    folder: Annotated[Path, typer.Argument(help="With train.csv, test.csv and the sample submission.")],
+    target: Annotated[str, typer.Option(help="The column of train to predict.")],
+    metric: Annotated[str, typer.Option(help="Of the competition: rmsle, rmse or mae.")],
+    about: Annotated[str, typer.Option(help="What the data is, in a sentence: the team reads it.")] = "",
+    time_column: Annotated[
+        str | None, typer.Option(help="Found alone if train and test share one column with dates.")
+    ] = None,
+    goal: Annotated[
+        float | None, typer.Option(help="Error to reach on validation and holdout; default: the mean's.")
+    ] = None,
+    tracks: Annotated[int, typer.Option(min=2, max=6)] = 3,
+    rounds: Annotated[int, typer.Option(min=1, max=8)] = 3,
+    explore: Annotated[
+        bool, typer.Option("--team", help="Three researchers study the EDA first (4 more calls).")
+    ] = False,
+    max_calls: Annotated[int, typer.Option(help="Model calls at most; models.yaml has its own cap.")] = 15,
+    max_minutes: Annotated[float, typer.Option()] = 240,
+    project: Annotated[str | None, typer.Option(help="Learn within this project.")] = None,
+    queue: Annotated[bool, typer.Option("--queue", help="Leave it for 'adsl work'.")] = False,
+) -> None:
+    """Solve a competition alone, from its CSV files to a submission file. You upload it.
+
+    It does not stop for approvals: starting it approves the plan. Models see names of tables and columns,
+    counts and metrics, never rows.
+    """
+    from adsl.jobs.competition import files_problem
+
+    lab = _lab()
+    folder = folder.resolve()
+    files = sorted(folder.glob("*.csv"))
+    if problem := files_problem([f.name for f in files]):
+        raise _fail(f"{folder}: {problem}")
+    try:
+        profile = _competition_profile(lab, folder)
+        request = InvestigationRequest(
+            title=f"Kaggle: {folder.name}"[:200],
+            objective=f"Predict {target} in the test rows with the lowest {metric}. {about}".strip(),
+            mode="optimization",
+            profile=profile,
+            datasets=[str(f) for f in files],
+            target=target,
+            time_column=time_column,
+            competition={"metric": metric, "goal": goal},
+            tracks=tracks,
+            max_rounds=rounds,
+            explore=explore,
+            max_llm_calls=max_calls,
+            max_runtime_minutes=max_minutes,
+            project=project,
+        )
+    except (ConfigError, OSError, ValueError) as exc:
+        raise _fail(exc) from None
+    if queue:
+        from adsl.orchestration.queue import Queue, RunItem
+
+        _echo(f"queued as {Queue(lab.db_path).add(RunItem(request=request))}; 'adsl work' runs the queue")
+        return
+    _drive(lab, profile, False, lambda engine: engine.start(request))
+
+
+def _competition_profile(lab: Lab, folder: Path) -> str:
+    """One profile per competition folder, which lets models see names and metrics."""
+    name = "kaggle-" + (re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-") or "data")
+    if (lab.home / "config" / "profiles" / f"{name}.yaml").exists():
+        known = [Path(root).resolve() for root in lab.profile(name).data_roots]
+        if folder not in known:
+            raise ConfigError(f"profile {name} is for another folder: {', '.join(map(str, known))}")
+    else:
+        new_profile(lab, name, folder, llm=True)
+        _echo(f"created profile {name}: models may see names of columns and metrics, never rows")
+    return name
 
 
 @app.command()

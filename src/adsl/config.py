@@ -75,6 +75,7 @@ Alias = Literal["fast", "reasoning"]
 
 class Routing(Strict):
     triage: Alias = "fast"
+    joins: Alias = "fast"
     queries: Alias = "fast"
     papers: Alias = "reasoning"
     explore: Alias = "reasoning"

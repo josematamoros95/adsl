@@ -105,14 +105,17 @@ def _fitted(p: Params, seed: int, x: pd.DataFrame, y: np.ndarray, rows, categori
     return _PerGroup(groups, one(rows), models)
 
 
-def _search(p: Params, x: pd.DataFrame, y: np.ndarray, use: np.ndarray, seed: int, categorical, groups):
-    """Grid search on the end of the training period: validation data only compares the tracks."""
+def _search(p: Params, x: pd.DataFrame, y: np.ndarray, use, seed: int, categorical, groups, weeks=None):
+    """Grid search inside training, on its end or on some of its weeks: validation only compares tracks."""
     options = p.combinations()
     if not options:
         return p, ""
     rows = np.flatnonzero(use)
     cut = int(len(rows) * (1 - INNER_SHARE))
     parts = [rows[:cut], rows[cut:]]
+    if weeks is not None:
+        judged = np.isin(weeks[rows], np.unique(weeks[rows])[:: int(1 / INNER_SHARE)])
+        parts = [rows[~judged], rows[judged]]
     if min(map(len, parts)) < MIN_ROWS_PER_SPLIT:
         return p, "; grid search skipped: too few training rows"
     rng = np.random.default_rng(seed)
@@ -128,8 +131,9 @@ def _search(p: Params, x: pd.DataFrame, y: np.ndarray, use: np.ndarray, seed: in
         tried.append((error, len(tried), candidate, values))
     tried.sort(key=lambda t: t[:2])
     best, worst = tried[0], tried[-1]
+    where = "the end" if weeks is None else "some weeks"
     return best[2], (
-        f"; grid search of {len(tried)} on the end of training: best {json.dumps(best[3])} "
+        f"; grid search of {len(tried)} on {where} of training: best {json.dumps(best[3])} "
         f"rmse {best[0]:.4g}, worst {json.dumps(worst[3])} rmse {worst[0]:.4g}"
     )
 
@@ -173,7 +177,7 @@ def _leakage_warnings(
 
 
 def _error_analysis(
-    x: pd.DataFrame, y: np.ndarray, predicted: np.ndarray, train: np.ndarray, part: slice
+    x: pd.DataFrame, y: np.ndarray, predicted: np.ndarray, train: np.ndarray, part: np.ndarray
 ) -> str:
     """Where the model fails on validation data: when, at which level, by an offset, and what moved."""
     actual, error = y[part], predicted - y[part]
@@ -201,7 +205,7 @@ def _error_analysis(
     return found
 
 
-def _concentration(p: Params, table: pd.DataFrame, error: np.ndarray, part: slice, series: np.ndarray) -> str:
+def _concentration(p: Params, table: pd.DataFrame, error: np.ndarray, part, series: np.ndarray) -> str:
     """How unevenly the squared error falls on the series and on the groups of each category."""
     squared = pd.Series(error**2)
     total, found = squared.sum(), []
@@ -233,12 +237,12 @@ class _Trained:
     searched: str
 
 
-def _train(p: Params, seed: int, table, x: pd.DataFrame, y, series, dates, end: int) -> _Trained:
-    """Clean, build the features, search and fit with the rows before `end` and nothing after them."""
-    start = end - max(MIN_ROWS_PER_SPLIT, int(end * p.recent_fraction))
+def train_on(p: Params, seed: int, table, x: pd.DataFrame, y, series, dates, rows) -> _Trained:
+    """Clean, build the features, search and fit with these training rows, in time order, and no other."""
+    kept = max(MIN_ROWS_PER_SPLIT, int(len(rows) * p.recent_fraction))
     features = list(x.columns)
     train = np.zeros(len(table), dtype=bool)
-    train[start:end] = True
+    train[rows[-kept:]] = True
 
     # Cleaning: training rows only.
     dropped = build.rows_to_drop(y, series, train, p)
@@ -278,18 +282,21 @@ def _train(p: Params, seed: int, table, x: pd.DataFrame, y, series, dates, end: 
         if np.nanmax(groups) >= MAX_GROUPS:
             raise ValueError(f"separate_by: {p.separate_by} has more than {MAX_GROUPS} levels")
         groups = np.where(np.isnan(groups), -1, groups).astype("int64")
-    chosen, searched = _search(p, x, y, use, seed, levels, groups)
+    weeks = build.weeks(table[p.time_column]) if p.split == "weeks" else None
+    chosen, searched = _search(p, x, y, use, seed, levels, groups, weeks)
     model = _fitted(chosen, seed, x, y, np.flatnonzero(use), levels, groups)
     return _Trained(x, model, use, train, cleaned, searched)
 
 
 def _where_it_fails(
-    p: Params, table: pd.DataFrame, y, predicted, series, main: _Trained, part: slice
+    p: Params, table: pd.DataFrame, y, predicted, series, main: _Trained, part, holdout
 ) -> dict:
     """Facts about the errors for the next proposals. Texts of the table are never named."""
     error = np.full(len(y), np.nan)
     error[part] = predicted - y[part]
-    seen = table.iloc[: part.stop]
+    known = np.ones(len(y), dtype=bool)
+    known[holdout] = False
+    seen = table[known]
     frame = pd.DataFrame(
         {"e": error[part] ** 2, "month": table[p.time_column].iloc[part].dt.month.to_numpy()}
     )
@@ -303,7 +310,7 @@ def _where_it_fails(
         }
     )
     for name in dict.fromkeys(n for n in (*p.categorical, *p.series) if seen[n].nunique() <= 30):
-        labels = seen[name].iloc[part].map(build.level_names(seen[name])).to_numpy()
+        labels = table[name].iloc[part].map(build.level_names(seen[name])).to_numpy()
         grouped = frame["e"].groupby(labels)
         found[f"by_{name}"] = {
             str(k): {
@@ -313,27 +320,19 @@ def _where_it_fails(
             for k, v, t in zip(grouped.mean().index, grouped.mean(), grouped.sum(), strict=True)
         }
     if p.series:
-        stop = part.stop
         found["worst_series"] = build.worst_series(
-            seen, p.series, series[:stop], y[:stop], error[:stop], main.train[:stop]
+            seen, p.series, series[known], y[known], error[known], main.train[known]
         )
     return found
 
 
-def fit(ctx: JobContext) -> JobOutput:
-    p = ctx.params
-    table = _load(ctx)
-    if p.time_column is None:
-        table = build.with_order(table)
-        p = p.model_copy(update={"time_column": build.ORDER, "previous_value_known": False})
+def inputs(p: Params, table: pd.DataFrame) -> pd.DataFrame:
+    """The numeric columns that the parameters let a model see. ValueError if they ask for something else."""
     missing = [name for name in (p.target, p.time_column) if name not in table.columns]
     if missing:
         raise ValueError(f"columns not in the table: {missing}")
     if unknown := build.unknown_columns(p, list(table.columns)):
         raise ValueError(f"columns not in the table: {unknown}")
-    given = table
-    table = table.dropna(subset=[p.target, p.time_column])
-    table = table.sort_values(p.time_column, kind="stable").reset_index(drop=True)
 
     def excluded(name: str) -> bool:
         return name in (p.target, p.time_column) or build.matches(name, p.exclude)
@@ -347,36 +346,57 @@ def fit(ctx: JobContext) -> JobOutput:
     ]
     if wrong := build.not_numeric(p.steps, features):
         raise ValueError(f"steps need numeric columns that are neither excluded nor categorical: {wrong}")
-    raw = table[features].astype("float64").replace([np.inf, -np.inf], np.nan)
+    return table[features].astype("float64").replace([np.inf, -np.inf], np.nan)
+
+
+def target(p: Params, table: pd.DataFrame) -> np.ndarray:
+    """In the scale of the models."""
     y = table[p.target].to_numpy(dtype="float64")
     if p.target_transform == "log1p":
         if (y < 0).any():
             raise ValueError(f"{p.target} has negative values: log1p does not apply")
         y = np.log1p(y)
+    return y
+
+
+def fit(ctx: JobContext) -> JobOutput:
+    p = ctx.params
+    given = _load(ctx)
+    if p.time_column is None:
+        given = build.with_order(given)
+        p = p.model_copy(update={"time_column": build.ORDER, "previous_value_known": False})
+    if missing := [name for name in (p.target, p.time_column) if name not in given.columns]:
+        raise ValueError(f"columns not in the table: {missing}")
+    table = given.dropna(subset=[p.target, p.time_column])
+    table = table.sort_values(p.time_column, kind="stable").reset_index(drop=True)
+    raw, y = inputs(p, table), target(p, table)
 
     times = table[p.time_column]
-    first, second = build.time_cuts(times, p.validation_fraction, p.holdout_fraction)
-    validation, holdout = slice(first, second), slice(second, len(table))
-    sizes = [first, second - first, len(table) - second]
+    training, validation, holdout = build.split_rows(times, p)
+    sizes = [len(training), len(validation), len(holdout)]
     if min(sizes) < MIN_ROWS_PER_SPLIT:
         raise ValueError(f"too few rows per split {sizes}; each needs {MIN_ROWS_PER_SPLIT}")
     # The planner and the expert read these warnings, so they only speak of the training period.
-    warnings = quality_warnings(given[given[p.time_column] < times.iloc[first]], p.target, p.time_column)
+    told = table.iloc[training] if p.split == "weeks" else given[given[p.time_column] < times[validation[0]]]
+    warnings = quality_warnings(told, p.target, p.time_column)
+    if p.split == "weeks":  # the hidden weeks are not gaps of the data
+        warnings = [w for w in warnings if "gaps in time" not in w]
     for label, part in (("validation", validation), ("holdout", holdout)):
         if np.ptp(y[part]) == 0:  # a frozen sensor: r2 and the verdict would mean nothing
             raise ValueError(f"{p.target} is constant in the {label} period")
     series = build.series_codes(table, p.series)
     dates = build.calendar(times, build.CALENDAR) if p.calendar or p.history else {}
 
-    def trained(end: int) -> _Trained:
-        return _train(p, ctx.seed, table, raw, y, series, dates, end)
+    def trained(rows: np.ndarray) -> _Trained:
+        return train_on(p, ctx.seed, table, raw, y, series, dates, rows)
 
-    main = trained(first)
+    main = trained(training)
     x, model, use, train = main.x, main.model, main.use, main.train
 
     # Process data is autocorrelated: repeating the last value is often far better than the mean.
     baselines = {"training mean": np.full(len(y), y[train].mean())}
-    if p.previous_value_known:
+    known_before = p.previous_value_known and p.split == "time"  # other weeks lie in between
+    if known_before:
         previous = pd.Series(y).groupby(series).shift(1)
         baselines["previous value"] = previous.fillna(pd.Series(y)).to_numpy()
     best = min(baselines, key=lambda k: root_mean_squared_error(y[validation], baselines[k][validation]))
@@ -386,12 +406,12 @@ def fit(ctx: JobContext) -> JobOutput:
     metrics |= {f"baseline_{k}": v for k, v in _scores(y[validation], baselines[best][validation]).items()}
     metrics |= {f"train_{k}": v for k, v in _scores(y[use], model.predict(x[use])).items()}
     periods = [metrics["rmse"]]
-    for period in build.earlier_periods(times, first, sizes[1], p.validation_periods):
-        before = trained(period.start)
+    for period in build.earlier_periods(times, sizes[0], sizes[1], p.validation_periods):
+        before = trained(np.arange(period.start))
         truth = y[period]
         found = _scores(truth, before.model.predict(before.x.iloc[period]))
         mean = np.full(len(truth), y[before.train].mean())
-        options = [mean] if not p.previous_value_known else [mean, baselines["previous value"][period]]
+        options = [mean] if not known_before else [mean, baselines["previous value"][period]]
         naive = min(options, key=lambda b: root_mean_squared_error(truth, b))
         found |= {f"baseline_{k}": v for k, v in _scores(truth, naive).items()}
         periods.append(found["rmse"])
@@ -408,11 +428,11 @@ def fit(ctx: JobContext) -> JobOutput:
     pd.DataFrame(
         {p.time_column: times.iloc[validation], "actual": y[validation], "predicted": predicted}
     ).to_csv(ctx.work_dir / "validation_predictions.csv", index=False)
-    errors = _where_it_fails(p, table, y, predicted, series, main, validation)
+    errors = _where_it_fails(p, table, y, predicted, series, main, validation, holdout)
     errors |= {"rmse_by_validation_period_latest_first": [round(v, 3) for v in periods]}
     (ctx.work_dir / "errors.json").write_text(json.dumps(errors, indent=1), encoding="utf-8")
     (ctx.work_dir / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    seen = np.arange(validation.start, validation.stop)
+    seen = validation
     if len(seen) > IMPORTANCE_ROWS:
         seen = np.sort(np.random.default_rng(ctx.seed).choice(seen, IMPORTANCE_ROWS, replace=False))
     with np.errstate(invalid="ignore", divide="ignore"):  # constant columns have no correlation

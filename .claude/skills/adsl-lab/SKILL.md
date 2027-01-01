@@ -28,3 +28,5 @@ Answer in the user's language, briefly. Run `adsl` from the ADSL home.
 
 Never change limits, `real_calls_authorized` or a profile's data policy unless the user asks for that change.
 Personal skills, such as one for a company's warehouse, go in `.claude/skills/local-<name>/`, which Git ignores.
+
+For a competition (a folder with `train.csv`, `test.csv` and a sample submission), use `adsl kaggle <folder> --target <column> --metric rmsle|rmse|mae` instead of these steps. It does not pause for approvals, so confirm with the user before starting it.

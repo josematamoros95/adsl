@@ -294,13 +294,20 @@ def measure(ctx: JobContext) -> JobOutput:
 
     # The same cuts as the job. Nothing below ever sees validation, of any period, or the holdout.
     times = table[time]
-    first, second = build.time_cuts(times, p.validation_fraction, p.holdout_fraction)
-    periods = build.earlier_periods(times, first, second - first, p.validation_periods)
-    rows = periods[-1].start if periods else first
+    training, validation, _ = build.split_rows(times, p)
+    if p.split == "time" and len(training):
+        periods = build.earlier_periods(times, len(training), len(validation), p.validation_periods)
+        training = training[: periods[-1].start] if periods else training
+    rows = len(training)
     if rows < build.MIN_ROWS_PER_SPLIT:
         raise ValueError(f"only {rows} training rows; {build.MIN_ROWS_PER_SPLIT} are needed")
-    empty_target = given.loc[given[time] < times.iloc[rows], p.target].isna().mean()
-    table = table.iloc[:rows]
+    told = (
+        given[given[time] < times.iloc[rows]]
+        if p.split == "time"
+        else given[given[time].isin(times[training])]
+    )
+    empty_target = told[p.target].isna().mean()
+    table = table.iloc[training].reset_index(drop=True)
     table = table[[c for c in table.columns if c in (p.target, time) or not build.matches(c, p.exclude)]]
     times = table[time]
     early = early_rows(rows)
@@ -369,6 +376,10 @@ def measure(ctx: JobContext) -> JobOutput:
         "target": _target_facts(p.target, raw, series, early) | {"missing": _round(empty_target)},
         "scale_of_the_relations": "log(1 + target)" if p.target_transform == "log1p" else "target",
         "share_of_target_variance": sorted(levels, key=lambda v: -(v["explains"] or 0))[:20],
+        "error_of_predicting_the_mean": {
+            "rmse": _round(y.std(ddof=0)),
+            "mae": _round((y - y.mean()).abs().mean()),
+        },
         "relations_with_the_target": _relations(x, y, series, table[few], several),
     }
     if several:

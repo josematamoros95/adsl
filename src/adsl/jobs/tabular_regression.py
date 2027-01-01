@@ -59,6 +59,10 @@ class Params(Strict):
     exclude: list[str] = Field(default_factory=list, max_length=100, description="column name patterns")
     validation_fraction: float = Field(default=0.2, ge=0.05, le=0.4)
     holdout_fraction: float = Field(default=0.2, ge=0.05, le=0.4)
+    split: Literal["time", "weeks"] = Field(
+        default="time",
+        description="time: validation and holdout are the last rows; weeks: whole weeks of every season",
+    )
     validation_periods: int = Field(
         default=1,
         ge=1,
@@ -171,6 +175,8 @@ class Params(Strict):
         if self.time_column is None and (any(ordered) or self.impute == "forward_fill"):
             raise ValueError("calendar, lags, windows, runs and forward_fill need a time_column")
         coherent(self)
+        if self.split == "weeks" and (self.time_column is None or self.validation_periods > 1):
+            raise ValueError("split=weeks needs a time_column and a single validation period")
         if wrong := sorted(set(self.grid) - set(TUNABLE[self.model])):
             raise ValueError(
                 f"grid: {self.model} cannot tune {wrong}; it can tune {list(TUNABLE[self.model])}"
@@ -206,6 +212,8 @@ def check(params: Params, columns: list[str], facts: dict | None = None) -> list
 
 
 def stricter(parameters: dict[str, Any]) -> dict[str, Any]:
+    if parameters.get("split") == "weeks":  # they already come from the whole period
+        return parameters
     return parameters | {"validation_periods": max(3, parameters.get("validation_periods", 1))}
 
 
@@ -240,6 +248,7 @@ JOB = JobType(
         "exclude",
         "validation_fraction",
         "holdout_fraction",
+        "split",
         "target_transform",
         "validation_periods",
     ),
@@ -248,6 +257,7 @@ JOB = JobType(
         "time_column",
         "validation_fraction",
         "holdout_fraction",
+        "split",
         "previous_value_known",
         "target_transform",
         "validation_periods",

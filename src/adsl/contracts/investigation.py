@@ -16,6 +16,7 @@ from adsl.contracts.llm import (
     ExpertReview,
     FeaturePlan,
     Focus,
+    JoinPlan,
     PaperReview,
     Retrospective,
     Triage,
@@ -24,6 +25,14 @@ from adsl.contracts.result import Evaluation, ExperimentResult
 from adsl.redaction import contains_secret
 
 Mode = Literal["exploration", "optimization", "debugging"]
+
+
+class Competition(Strict):
+    """A folder with train, test and a sample submission, to end in a file of predictions."""
+
+    metric: Literal["rmsle", "rmse", "mae"]
+    goal: float | None = Field(default=None, gt=0)  # None: better than always predicting the mean
+    rows_per_part: int | None = Field(default=None, ge=100)  # None: the default of the job
 
 
 class InvestigationRequest(Strict):
@@ -36,6 +45,7 @@ class InvestigationRequest(Strict):
     # What to predict, when no design file says it. The split is then the default one of the job.
     target: str | None = Field(default=None, min_length=1, max_length=200)
     time_column: str | None = Field(default=None, min_length=1, max_length=200)
+    competition: Competition | None = None  # datasets are then its CSV files
     max_iterations: int = Field(default=3, ge=1, le=100)
     max_llm_calls: int = Field(default=12, ge=0, le=200)
     max_runtime_minutes: float = Field(default=60, gt=0, le=720)
@@ -77,6 +87,7 @@ class Status(StrEnum):
 class Stage(StrEnum):
     VALIDATE = "validate_request"
     TRIAGE = "triage"
+    PREPARE = "prepare_tables"  # only in a competition: its files become one table
     LIBRARY = "library"  # only when the request asks for papers
     EDA = "eda"  # only for tables: the engine measures the training rows, without a model
     EXPLORE = "explore_data"  # the team studies what was measured
@@ -87,6 +98,7 @@ class Stage(StrEnum):
     EVALUATE = "evaluate_result"
     EXPERT = "expert_review"  # only with parallel tracks
     CRITIC = "critic_review"
+    SUBMISSION = "submission"  # only in a competition: the winner, trained again, predicts the test rows
     RETROSPECTIVE = "retrospective"  # only before another cycle
     REPORT = "report"
     DONE = "done"
@@ -198,6 +210,18 @@ class FeatureWork(Strict):
     problems: list[str] = Field(default_factory=list)
 
 
+class CompetitionWork(Strict):
+    tables: list[dict[str, Any]] = Field(default_factory=list)  # names, kinds and counts
+    plan: JoinPlan | None = None
+    prepared: dict[str, Any] | None = None  # what the join did
+    attempted: bool = False
+    iteration: int | None = None  # the experiment behind the submission
+    parts_done: int = 0
+    submission: str | None = None  # the file, for the person to upload
+    notes: list[str] = Field(default_factory=list)
+    problems: list[str] = Field(default_factory=list)
+
+
 class InvestigationState(Strict):
     """Everything persisted between stages. Never holds datasets, clients or secrets."""
 
@@ -220,6 +244,7 @@ class InvestigationState(Strict):
     library: Library | None = None
     exploration: Exploration | None = None
     features: FeatureWork | None = None
+    competition: CompetitionWork | None = None
     failures: dict[str, Any] | None = None  # where the best experiment fails on validation data
     retrospective: Retrospective | None = None
     objections: list[str] = Field(default_factory=list)  # of the critic to starting again

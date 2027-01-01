@@ -32,6 +32,24 @@ Short = Annotated[str, Field(min_length=1, max_length=600)]
 Notes = Annotated[list[Short], Field(max_length=8)]
 
 
+class TableJoin(Strict):
+    """One more table for every row of train and test, by columns with the same name."""
+
+    table: Annotated[str, Field(min_length=1, max_length=200)]
+    table_for_test: str | None = Field(
+        default=None, max_length=200, description="when test rows have a table of their own; null: the same"
+    )
+    on: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=4)
+    reason: str = Field(default="", max_length=400)
+
+
+class JoinPlan(Strict):
+    """How the tables of a competition become one. Joins run in order: one may use columns of the earlier."""
+
+    joins: list[TableJoin] = Field(max_length=8)
+    left_out: Notes = Field(default_factory=list, description="tables that are not joined, and why")
+
+
 class DataQuestion(Strict):
     """A measurement that a researcher asks for, from a fixed list. Calendar parts count as columns:
     hour, weekday, weekend, month."""

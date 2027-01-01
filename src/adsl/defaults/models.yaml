@@ -12,6 +12,7 @@ models:
 
 routing:                       # stage -> model alias
   triage: fast
+  joins: fast                  # how the tables of a competition become one
   queries: fast                # the librarian's searches
   papers: reasoning            # and the summary of what was found
   explore: reasoning           # the researchers who study the table

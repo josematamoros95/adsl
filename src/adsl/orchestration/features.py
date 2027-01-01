@@ -194,7 +194,7 @@ class FeatureFlow:
             if name:
                 raise ValueError(f"there is no feature plan: leave out {SET}")
             return own
-        if asked := [k for k in REPLACED if k in own]:
+        if asked := [k for k in self.replaced(state) if k in own]:
             raise ValueError(f"the feature plan decides the features: leave out {asked} and give {SET}")
         if "steps" in own:
             if name:
@@ -207,11 +207,16 @@ class FeatureFlow:
             raise ValueError(f"{SET} must be one of {list(sets)}")
         return own | {"steps": sets[name or "base"]}
 
+    def replaced(self, state: InvestigationState) -> tuple[str, ...]:
+        allowed = self.engine.competition.allowed(state)
+        return tuple(name for name in REPLACED if name not in allowed)
+
     def hidden(self, state: InvestigationState) -> tuple[str, ...]:
         """Parameters that are not offered, so that nobody proposes them."""
         if not self.plan(state):
             return ()
-        return REPLACED if state.iterations else (*REPLACED, "steps")
+        replaced = self.replaced(state)
+        return replaced if state.iterations else (*replaced, "steps")
 
     def section(self, state: InvestigationState) -> list[Section]:
         plan = self.plan(state)

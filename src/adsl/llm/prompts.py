@@ -32,6 +32,16 @@ TRIAGE = (
     "actual certainty that the category and analysis type are right."
 )
 
+JOINS = (
+    "Say how the tables of a competition become one row per row of train and of test. You see names, "
+    "kinds and counts, never rows. Join a table only by columns of the same name that the rows already "
+    "have, from train and test or from an earlier join, and that include one of its unique_keys: "
+    "anything else would duplicate rows. When train and test rows have a table each, such as "
+    "weather_train and weather_test, it is one join: table is the one for train and table_for_test the "
+    "other. Order matters: a table that brings the key of another goes first. Join what may explain the "
+    "target and say in left_out what you leave and why."
+)
+
 QUERIES = (
     "Write 2 or 3 searches to find published papers that help with the objective: the method, the "
     "physical or business process, and validation problems of this kind of data. They go to public "
@@ -149,6 +159,9 @@ _BACKGROUND = (
     "out, or say why they are safe. Parameters in question_fixed_by_the_person cannot change. "
     "When feature_plan is present, a person approves it with the design: take the features from it as "
     "how_to_use_it says, give each track its own variation, and do not ask for features in another way. "
+    "When competition is present, its metric and its criterion are already fixed: write them as they are. "
+    "history, a usual level of the target learned from training, is then allowed also with a feature_plan; "
+    "with several series it is often the strongest feature. "
     "Compare "
     "different models and different sets of features, not only settings."
 )
@@ -224,7 +237,7 @@ REPAIR = "Your previous reply was rejected. Return a corrected JSON object and n
 PROMPT_VERSION = hashlib.sha256(
     "\0".join(
         [SYSTEM, TRIAGE, QUERIES, PAPERS, EXPLORE_QUALITY, EXPLORE_RELATIONS, EXPLORE_PROCESS, EXPLORE_DOUBTS]
-        + [FEATURES]
+        + [FEATURES, JOINS]
         + [EXPLORE_BRIEF, DESIGN, REDESIGN, PLAN, PLAN_TRACKS, HELP, EXPERT, CRITIC, REPAIR, RETROSPECTIVE]
         + [OBJECTIONS, FOCUS]
     ).encode()

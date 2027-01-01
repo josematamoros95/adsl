@@ -44,12 +44,14 @@ from adsl.execution.job_types import JobType
 from adsl.execution.paths import resolve_dataset
 from adsl.execution.registry import JobRegistry, RegistryError
 from adsl.execution.runner import JobRunner
+from adsl.jobs.competition import files_problem
 from adsl.llm import prompts
 from adsl.llm.base import LLMBackend, LLMError
 from adsl.llm.gateway import Gateway, Section, make_backend
 from adsl.llm.ledger import Ledger
 from adsl.orchestration import cycles
 from adsl.orchestration.approval import answer_problem
+from adsl.orchestration.competition import CompetitionFlow
 from adsl.orchestration.explore import ExploreFlow
 from adsl.orchestration.features import FeatureFlow
 from adsl.orchestration.library import LibraryFlow
@@ -85,6 +87,12 @@ class Engine:
         self.library = LibraryFlow(self)
         self.explore = ExploreFlow(self)
         self.features = FeatureFlow(self)
+        self.competition = CompetitionFlow(self)
+
+    def data_roots(self, request: InvestigationRequest) -> list[str]:
+        """Where its data may be. The table of a competition is made in its own workspace."""
+        own = [str(self.lab.workspaces / str(request.investigation_id))] if request.competition else []
+        return [*self.profile.data_roots, *own]
 
     # Public API ------------------------------------------------------------
 
@@ -174,6 +182,8 @@ class Engine:
                 raise ValueError("a search of papers needs an LLM and a design to guide, not fixed variants")
             if not manual and (problem := self.explore.request_problem(request)):
                 raise ValueError(problem)
+            if request.competition:
+                self._check_competition(request, manual)
             if request.tracks:
                 self._check_tracks(request, variants)
             if variants:
@@ -192,6 +202,13 @@ class Engine:
             if isinstance(exc, NotImplementedError):
                 raise
             raise RequestError(str(exc)) from exc
+
+    @staticmethod
+    def _check_competition(request: InvestigationRequest, manual: ExperimentDesign | None) -> None:
+        if manual or request.cycles > 1:
+            raise ValueError("a competition takes neither a design file nor cycles")
+        if problem := files_problem(request.datasets):
+            raise ValueError(problem)
 
     def _check_tracks(self, request: InvestigationRequest, variants: list[Variant]) -> None:
         if request.tracks < 2:
@@ -234,6 +251,7 @@ class Engine:
             return min(own, session.remaining_seconds())
 
         self._remaining = remaining
+        self.runner.data_roots = self.data_roots(request)
         self._gateway = Gateway(
             config=self.lab.llm,
             policy=self.profile.data_policy,
@@ -247,6 +265,7 @@ class Engine:
         handlers = {
             Stage.VALIDATE: self._validate,
             Stage.TRIAGE: self._triage,
+            Stage.PREPARE: self.competition.prepare,
             Stage.LIBRARY: self.library.step,
             Stage.EDA: self.explore.eda,
             Stage.EXPLORE: self.explore.step,
@@ -257,6 +276,7 @@ class Engine:
             Stage.EVALUATE: self._evaluate,
             Stage.EXPERT: self.tracks.review,
             Stage.CRITIC: self._critic,
+            Stage.SUBMISSION: self.competition.submit,
             Stage.RETROSPECTIVE: lambda state: cycles.retrospective(self, state),
             Stage.REPORT: self._report,
         }
@@ -268,6 +288,9 @@ class Engine:
                 if state.stage is Stage.DESIGN and (before := self.features.next_stage(state)):
                     state.stage = before
                     self.store.save(state, "the findings become a plan of features")
+                if state.stage is Stage.REPORT and self.competition.pending_submission(state):
+                    state.stage = Stage.SUBMISSION
+                    self.store.save(state, "the best experiment goes on to the test rows")
                 if state.stage is Stage.REPORT and state.retrospective is None and cycles.goes_on(state):
                     state.stage = Stage.RETROSPECTIVE
                     self.store.save(state, "the team writes what the next cycle should know")
@@ -311,8 +334,9 @@ class Engine:
         state.mlflow_run_id = self.tracker.start_investigation(state, tags)
         return (self._before_design(state) if state.manual_design else Stage.TRIAGE), "request is valid"
 
-    @staticmethod
-    def _before_design(state: InvestigationState) -> Stage:
+    def _before_design(self, state: InvestigationState) -> Stage:
+        if before := self.competition.next_stage(state):
+            return before
         return Stage.LIBRARY if state.request.papers else Stage.DESIGN
 
     def _triage(self, state: InvestigationState) -> tuple[Stage, str]:
@@ -378,6 +402,9 @@ class Engine:
         needed = (
             state.request.approval_required or self.profile.approval_required or job_type.requires_approval
         )
+        if needed and state.approved_at is None and state.request.competition:
+            state.approved_at = datetime.now(UTC)
+            return Stage.EXECUTE, "approved by whoever started the competition"
         if needed and state.approved_at is None and state.request.approved_in:
             state.approved_at = datetime.now(UTC)
             return Stage.EXECUTE, f"covered by the approval of cycle {state.request.approved_in}"
@@ -621,7 +648,9 @@ class Engine:
         changed = [
             n
             for n in job_type.user_params
-            if getattr(params, n) != fields[n].get_default(call_default_factory=True)
+            if n not in question
+            and n not in self.competition.allowed(state)
+            and getattr(params, n) != fields[n].get_default(call_default_factory=True)
         ]
         found = [f"only the user's design file can set {', '.join(changed)}"] if changed else []
         return found + self.data_problems(state, job_type, params)
@@ -639,7 +668,10 @@ class Engine:
 
         def complete(answer: ExperimentDesign) -> ExperimentDesign:
             own = self.features.resolve(state, answer.parameters)
-            return answer.model_copy(update={"parameters": question | own})
+            fixed = self.competition.judged_by(state)
+            return ExperimentDesign.model_validate(
+                answer.model_dump() | fixed | {"parameters": question | own}
+            )
 
         def problems(answer: ExperimentDesign) -> list[str]:
             try:
@@ -662,6 +694,10 @@ class Engine:
         fixed = self.explore.question(state)
         return [Section("metadata", "question_fixed_by_the_person", fixed)] if fixed else []
 
+    def reserved(self, state: InvestigationState, job_type: JobType) -> tuple[str, ...]:
+        """The parameters that only the person's design file may set."""
+        return tuple(n for n in job_type.user_params if n not in self.competition.allowed(state))
+
     def _ask_redesign(self, state: InvestigationState) -> ExperimentDesign:
         first = state.iterations[0].design
         tried = [
@@ -669,7 +705,7 @@ class Engine:
         ]
 
         job_type = self.registry.get(first.job_type)
-        frozen = {*job_type.frozen_params, *job_type.user_params}
+        frozen = {*job_type.frozen_params, *self.reserved(state, job_type)}
         kept = {k: v for k, v in tried[0].model_dump().items() if k in frozen}
 
         def problems(answer: Redesign) -> list[str]:
@@ -712,7 +748,7 @@ class Engine:
         """What a model may choose: nothing that belongs to the person or that the feature plan decides."""
         hidden = job_type.reference_metrics
         schema = job_type.params_model.model_json_schema()
-        for name in (*job_type.user_params, *self.features.hidden(state)):
+        for name in (*self.reserved(state, job_type), *self.features.hidden(state)):
             schema["properties"].pop(name, None)
         used = json.dumps(schema["properties"])
         schema["$defs"] = {k: v for k, v in schema.get("$defs", {}).items() if f"#/$defs/{k}" in used}

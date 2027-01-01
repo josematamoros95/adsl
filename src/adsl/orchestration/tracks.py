@@ -234,6 +234,7 @@ class TrackFlow:
 
         def designs(answer: Plan) -> list[tuple[str, ExperimentDesign]]:
             shared = answer.model_dump(include={"job_type", "objective_metric", "acceptance_criteria"})
+            shared |= engine.competition.judged_by(state)
             found = []
             for step in answer.tracks:
                 own = step.model_dump(exclude={"track"})
@@ -253,17 +254,17 @@ class TrackFlow:
             if found:
                 return list(dict.fromkeys(found))
             first = engine.registry.validate_params(answer.job_type, planned[0].parameters)
-            fixed = self._fixed_of(job_type, first.model_dump())
+            fixed = self._fixed_of(state, job_type, first.model_dump())
             for step, design in zip(answer.tracks, planned, strict=True):
                 params = engine.registry.validate_params(answer.job_type, design.parameters)
-                if self._fixed_of(job_type, params.model_dump()) != fixed:
+                if self._fixed_of(state, job_type, params.model_dump()) != fixed:
                     found.append(f"track {step.track!r} changes a fixed parameter: {', '.join(fixed)}")
             return found + self._step_problems(
                 state, answer.tracks, state.request.tracks, job_type, question, []
             )
 
         catalog = [
-            engine._describe(job_type, state) | {"fixed_parameters": self._fixed_names(job_type)}
+            engine._describe(job_type, state) | {"fixed_parameters": self._fixed_names(state, job_type)}
             for job_type in map(engine.registry.get, names)
         ]
         sections = [
@@ -387,7 +388,7 @@ class TrackFlow:
                     data,
                 )
             )
-        found += LibraryFlow.section(state)
+        found += LibraryFlow.section(state) + self.engine.competition.section(state)
         if brief:
             found += self.engine.explore.section(state) + self.engine.features.section(state)
         return found
@@ -446,18 +447,18 @@ class TrackFlow:
         }
         return first.model_copy(update=update)
 
-    @staticmethod
-    def _fixed_names(job_type: JobType) -> list[str]:
-        names = (*job_type.question_params, *job_type.frozen_params, *job_type.user_params)
+    def _fixed_names(self, state: InvestigationState, job_type: JobType) -> list[str]:
+        reserved = self.engine.reserved(state, job_type)
+        names = (*job_type.question_params, *job_type.frozen_params, *reserved)
         return list(dict.fromkeys(names))
 
-    def _fixed_of(self, job_type: JobType, params: dict) -> dict:
-        return {name: params[name] for name in self._fixed_names(job_type)}
+    def _fixed_of(self, state: InvestigationState, job_type: JobType, params: dict) -> dict:
+        return {name: params[name] for name in self._fixed_names(state, job_type)}
 
     def _fixed(self, state: InvestigationState) -> dict:
         design = state.manual_design or state.iterations[0].design
         params = self.engine.registry.validate_params(design.job_type, design.parameters).model_dump()
-        return self._fixed_of(self.engine.registry.get(design.job_type), params)
+        return self._fixed_of(state, self.engine.registry.get(design.job_type), params)
 
     def _step_problems(
         self, state: InvestigationState, steps, limit: int, job_type: JobType, fixed: dict, tried

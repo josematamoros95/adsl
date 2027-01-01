@@ -62,6 +62,7 @@ def test_a_redesign_cannot_change_the_question():
         "exclude",
         "validation_fraction",
         "holdout_fraction",
+        "split",
         "target_transform",
         "validation_periods",
     }

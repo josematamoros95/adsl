@@ -50,7 +50,7 @@ TOKEN_GROUPS = {
 }
 _CALLERS = {"triage": "triage", "design": "planner", "plan": "planner", "redesign": "planner"}
 _CALLERS |= {"features": "planner", "doubts": "critic", "brief": "expert", "retrospective": "expert"}
-_CALLERS |= {"objections": "critic", "focus": "triage"}
+_CALLERS |= {"joins": "planner", "objections": "critic", "focus": "triage"}
 _CALLERS |= {"queries": "librarian", "papers": "librarian", "expert": "expert", "critic": "critic"}
 
 
@@ -244,6 +244,7 @@ def detail(lab: Lab, investigation_id: str, *, full: bool = True) -> dict | None
             ),
             "exploration": _exploration(state),
             "features": _features(state),
+            "competition": _competition(state),
             "follows": request.follows and str(request.follows),
             "notes": state.notes,
             "triage": state.triage and state.triage.model_dump(),
@@ -371,11 +372,62 @@ def _benches(state: InvestigationState | None, language: str) -> list[dict]:
     say = speaker(language)
     people = []
     studying = dict(enumerate(_analysts(state)))
+    hands = _competition_work(state)
+    winner = hands and next((n for n, i in enumerate(taken) if i and i.track == hands["track"]), 0)
     for number, iteration in enumerate(taken):
         facts = _scientist(state, iteration) if iteration else studying.get(number) or _idle("scientist")
+        if hands and number == winner:
+            facts = hands
         title = say("Investigadora" if number % 2 else "Investigador", "Researcher")  # as they are drawn
         people.append(facts | {"id": f"scientist-{number}", "name": f"{title} {number + 1}"})
     return people
+
+
+def _competition(state: InvestigationState) -> dict | None:
+    """From the files to the submission, as a person follows it."""
+    work = state.competition
+    if not work or not state.request.competition:
+        return None
+    return {
+        **state.request.competition.model_dump(include={"metric", "goal"}),
+        "tables": [{k: t[k] for k in ("name", "role", "rows")} for t in work.tables],
+        "joins": [j.model_dump() for j in work.plan.joins] if work.plan else [],
+        "left_out": work.plan.left_out if work.plan else [],
+        "prepared": work.prepared,
+        "iteration": work.iteration,
+        "parts_done": work.parts_done,
+        "submission": work.submission,
+        "problems": work.problems,
+    }
+
+
+def _competition_work(state: InvestigationState | None) -> dict | None:
+    """Who reads and joins the tables, and who predicts the test rows with the best experiment."""
+    if not state or state.status is not Status.RUNNING or not state.competition:
+        return None
+    work = state.competition
+    if state.stage is Stage.PREPARE:
+        track, says = None, "joining the tables" if work.plan else "reading the files"
+    elif state.stage is Stage.SUBMISSION and work.prepared:
+        parts = work.prepared["parts"]
+        track = next((i.track for i in state.iterations if i.number == work.iteration), None)
+        says = f"predicting the test rows: {work.parts_done} of {parts} parts"
+    else:
+        return None
+    return {
+        "role": "scientist",
+        "helper": None,
+        "doing": "working",
+        "says": says,
+        "since": None,
+        "result": None,
+        "decision": None,
+        "tracked": False,
+        "final": False,
+        "track": track or says,
+        "round": 0,
+        "task": f"{state.request.investigation_id}/{state.stage}",
+    }
 
 
 def _features(state: InvestigationState) -> dict | None:
@@ -669,12 +721,16 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
         Stage.FEATURES: not (state.features and state.features.plan),
         Stage.DESIGN: not state.iterations,
         Stage.CRITIC: state.critique is None,
+        Stage.PREPARE: not (state.competition and state.competition.prepared),
+        Stage.SUBMISSION: not (state.competition and state.competition.submission),
     }
     progress = []
     for index, stage in enumerate(_STAGES):
         if stage is Stage.EXPERT and not state.request.tracks:
             continue
         if stage is Stage.LIBRARY and not state.request.papers:
+            continue
+        if stage in (Stage.PREPARE, Stage.SUBMISSION) and not state.request.competition:
             continue
         if stage is Stage.RETROSPECTIVE and not state.retrospective and state.stage is not stage:
             continue

@@ -53,6 +53,7 @@ SPLIT_PARAMS = (
     "group_column",
     "validation_fraction",
     "holdout_fraction",
+    "split",
     "validation_periods",
 )
 ALWAYS_TOLD = (
@@ -126,7 +127,7 @@ class ExploreFlow:
         given = {"target": state.request.target, "time_column": state.request.time_column}
         defaults = job_type.params_model.model_validate(given).model_dump()
         fixed = {k: v for k, v in defaults.items() if k in SPLIT_PARAMS}
-        return fixed | self.engine.features.exclusions(state)
+        return fixed | self.engine.competition.question(state) | self.engine.features.exclusions(state)
 
     def job_type(self, state: InvestigationState) -> JobType | None:
         """The only one a plan may use: each kind of target has its own split."""
@@ -237,8 +238,10 @@ class ExploreFlow:
             names = {*job_type.params_model.model_fields} - {*params}
             params |= {k: v for k, v in own.items() if k in names}
         elif request.target:
-            params |= self.question(state)
-            params["task"] = (state.exploration.facts or {"task": "any"})["task"]
+            names = job_type.params_model.model_fields
+            params |= {k: v for k, v in self.question(state).items() if k in names}
+            kind = "regression" if request.competition else "any"
+            params["task"] = (state.exploration.facts or {"task": kind})["task"]
         job = ExperimentJob(
             investigation_id=request.investigation_id,
             job_type=job_type.name,
@@ -253,7 +256,7 @@ class ExploreFlow:
         )
         # A plan can be asked for again, never the exploration, so these folders are new.
         directory = engine.lab.workspaces / str(request.investigation_id) / folder
-        runner = JobRunner(JobRegistry([job_type]), limits, engine.profile.data_roots)
+        runner = JobRunner(JobRegistry([job_type]), limits, engine.data_roots(request))
         result = runner.run(job, directory)
         if result.status != "succeeded":
             state.exploration.problems.append(redact(f"{result.error_kind}: {result.error}", 500))
