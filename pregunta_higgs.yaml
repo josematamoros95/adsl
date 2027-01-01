@@ -1,0 +1,9 @@
+# Only the question and the goal: the ADSL team decides the cleaning, the features and the models.
+hypothesis: Experimento de referencia con todas las opciones por defecto.
+rationale: Punto de partida para comparar las propuestas del equipo.
+job_type: tabular_classification
+parameters:
+  target: es_higgs
+objective_metric: log_loss
+acceptance_criteria:
+  - {metric: log_loss, op: "<=", threshold: 0.345}   # the reference gives 0.356

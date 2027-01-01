@@ -1,0 +1,13 @@
+# Only the question and the goal: the ADSL team decides the cleaning, the features and the models.
+hypothesis: Experimento de referencia con todas las opciones por defecto.
+rationale: Punto de partida para comparar las propuestas del equipo.
+job_type: tabular_regression
+parameters:
+  target: tinta_oculta
+  time_column: llegada
+  previous_value_known: false
+  validation_fraction: 0.14285714   # the last 10,000 images of the original training set
+  holdout_fraction: 0.14285714      # the 10,000 images of the official test set
+objective_metric: r2
+acceptance_criteria:
+  - {metric: r2, op: ">=", threshold: 0.87}   # the reference gives 0.84

@@ -62,6 +62,8 @@ def test_a_redesign_cannot_change_the_question():
         "exclude",
         "validation_fraction",
         "holdout_fraction",
+        "target_transform",
+        "validation_periods",
     }
     assert set(JOB.frozen_params) <= set(Params.model_fields)
 

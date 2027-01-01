@@ -70,6 +70,7 @@ def render(
     if state.iterations:
         parts += _results(state, language)
     parts += _basis(state, say)
+    parts += _explored(state, say)
     learned = _learned(state, say)
     if learned:
         parts += [say("## Qué se aprendió", "## What was learned"), *learned]
@@ -90,6 +91,7 @@ def render(
     parts += [say("## Límites", "## Limitations"), _bullets(_limitations(state, say) + _reuse(holdout, say))]
     if state.critique and state.critique.next_steps:
         parts += [say("## Próximos pasos", "## Next steps"), _bullets(state.critique.next_steps)]
+    parts += _for_the_next(state, say)
     parts += [say("## Trazabilidad", "## Provenance"), _bullets(_trace(state, calls, say))]
     if state.errors:
         parts += [say("## Errores", "## Errors"), _bullets([translate(e, language) for e in state.errors])]
@@ -223,6 +225,52 @@ def _basis(state: InvestigationState, say: Say) -> list[str]:
         if p.id in numbers
     ]
     return [title, _cell(review.summary), _bullets(lines), "\n".join(references)]
+
+
+def _for_the_next(state: InvestigationState, say: Say) -> list[str]:
+    found, request = state.retrospective, state.request
+    if not found:
+        return []
+    groups = [
+        (say("Aprendido", "Learned"), found.learned),
+        (say("Descartado", "Refuted"), found.refuted),
+        (say("Por resolver", "Open"), found.open_questions),
+        (say("Por probar", "To try"), found.next_directions),
+    ]
+    title = say("## ¿Volver a empezar?", "## Start again?")
+    lines = [f"**{name}:** {text}" for name, texts in groups for text in texts]
+    lines += [f"**{say('Objeción del crítico', 'Objection of the critic')}:** {x}" for x in state.objections]
+    if state.focus:
+        lines.append(f"**{say('Foco del nuevo ciclo', 'Focus of the new cycle')}:** {state.focus.focus}")
+    decision = say("Sí", "Yes") if found.restart else say("No", "No")
+    number = f"{say('Ciclo', 'Cycle')} {request.cycle} {say('de', 'of')} {request.cycles}"
+    return [title, f"{decision}. {_cell(found.reason)} ({number})", _bullets(lines)]
+
+
+def _explored(state: InvestigationState, say: Say) -> list[str]:
+    """What the team agreed on about the data before planning."""
+    found = state.exploration
+    if not found:
+        return []
+    title = say("## Lo que el equipo halló en los datos", "## What the team found in the data")
+    brief = found.brief
+    if not brief:
+        why = found.problems[-1] if found.problems else say("solo se midió la tabla", "only measured")
+        return [title, f"{say('Sin acuerdo del equipo', 'No agreement of the team')}: {_cell(why)}."]
+    groups = [
+        (say("Limpieza", "Cleaning"), brief.cleaning),
+        (say("Relación", "Relation"), brief.relations),
+        (say("Variables", "Features"), brief.features),
+        (say("Riesgo", "Risk"), brief.risks),
+    ]
+    lines = [f"**{name}:** {text}" for name, texts in groups for text in texts]
+    team = say(
+        f"{sum(len(a.findings) for a in found.analysts)} hallazgos de {len(found.analysts)} investigadores, "
+        f"{len(found.answers)} mediciones pedidas y {len(found.doubts)} dudas del crítico.",
+        f"{sum(len(a.findings) for a in found.analysts)} findings of {len(found.analysts)} researchers, "
+        f"{len(found.answers)} measurements asked for and {len(found.doubts)} doubts of the critic.",
+    )
+    return [title, _cell(brief.summary), _bullets(lines), team]
 
 
 def _learned(state: InvestigationState, say: Say) -> list[str]:

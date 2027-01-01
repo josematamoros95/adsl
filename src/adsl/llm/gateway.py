@@ -7,7 +7,7 @@ import json
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -115,13 +115,24 @@ class Gateway:
         for section in sections:
             if section.kind not in self.policy.allowed_payload:
                 raise CallsNotAllowed(f"data policy forbids sending {section.kind} ({section.title})")
-        context = json.dumps({s.title: s.data for s in sections}, indent=1, default=str, ensure_ascii=False)
+        context = self._context(sections)
         # Keep context from closing its own delimiter.
         context = re.sub("</(?=context)", r"<\\/", context, flags=re.IGNORECASE)
         schema = json.dumps(output.model_json_schema())
         prompt = f"{instructions}\n\n<context>\n{context}\n</context>\n\nJSON Schema of your reply:\n{schema}"
+        shorter = _shorter(sections) if len(prompt) > self.policy.max_prompt_chars else None
+        if shorter:
+            return self._render(instructions, shorter, output)
         self._check_prompt(prompt)
         return prompt
+
+    @staticmethod
+    def _context(sections: list[Section]) -> str:
+        """One JSON object with a line per section: indenting it all would double its size."""
+        lines = [
+            f"{json.dumps(s.title)}: {json.dumps(s.data, default=str, ensure_ascii=False)}" for s in sections
+        ]
+        return "{\n" + ",\n".join(lines) + "\n}"
 
     def _check_prompt(self, prompt: str) -> None:
         if len(prompt) > self.policy.max_prompt_chars:
@@ -189,6 +200,19 @@ class Gateway:
                     output_tokens=response and response.output_tokens,
                 )
         raise AssertionError("unreachable")
+
+
+def _shorter(sections: list[Section]) -> list[Section] | None:
+    """The same without the older half of the experiments of earlier investigations; None if none are left.
+
+    Their lessons stay. A long line of cycles must not end because its memory no longer fits.
+    """
+    for number, section in enumerate(sections):
+        old = section.data.get("experiments") if isinstance(section.data, dict) else None
+        if section.title == "earlier_investigations" and old:
+            data = section.data | {"experiments": old[len(old) // 2 + 1 :], "older_experiments": "left out"}
+            return [*sections[:number], replace(section, data=data), *sections[number + 1 :]]
+    return None
 
 
 def _strip_fence(text: str) -> str:

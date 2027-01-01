@@ -27,6 +27,28 @@ DEMO_REPLIES: dict[str, list[dict]] = {
             "pitfalls": [{"text": "Choosing on the holdout is optimistic.", "papers": ["paper-2"]}],
         }
     ],
+    "explore": [
+        {
+            "findings": [
+                {
+                    "text": "Canned offline finding: some inputs follow the target.",
+                    "evidence": "Canned: see the relations measured by ADSL.",
+                    "use": "Try them alone and with their past.",
+                }
+            ],
+            "questions": [{"kind": "target_by", "column": "hour", "why": "Canned: a daily cycle?"}],
+        }
+    ],
+    "doubts": [{"doubts": ["Canned offline doubt: correlation is not cause."]}],
+    "brief": [
+        {
+            "summary": "Canned offline agreement of the team.",
+            "cleaning": ["Canned: drop long flat runs."],
+            "relations": ["Canned: some inputs follow the target."],
+            "features": ["Canned: calendar and history."],
+            "models": ["Canned: boosting, with a grid."],
+        }
+    ],
     "design": [
         {
             "hypothesis": "A very small boosted ensemble explains at least 80% of the variance.",
@@ -100,6 +122,16 @@ DEMO_REPLIES: dict[str, list[dict]] = {
             "decision": "finish",
             "chosen_iteration": 5,
         },
+    ],
+    "objections": [{"agrees": True, "objections": ["Canned offline objection: compare periods."]}],
+    "focus": [{"focus": "Canned offline focus for the next cycle.", "look_first": ["Canned: periods."]}],
+    "retrospective": [
+        {
+            "learned": ["Canned offline lesson for the next cycle."],
+            "refuted": ["Canned: small models are not enough."],
+            "open_questions": ["Canned: does it hold in other periods?"],
+            "next_directions": ["Canned: try more capacity."],
+        }
     ],
     "critic": [
         {

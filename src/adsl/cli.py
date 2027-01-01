@@ -72,8 +72,24 @@ def _drive(lab: Lab, profile: str, offline: bool, action) -> None:
     except (Refused, LabBusyError) as exc:
         raise _fail(exc) from None
     _show(state)
+    _start_again(lab, state)
     if state.status is Status.FAILED:
         raise typer.Exit(1)
+
+
+def _start_again(lab: Lab, state: InvestigationState) -> None:
+    """Queue the next cycle of an investigation that ended without an answer."""
+    from adsl.execution.registry import JobRegistry
+    from adsl.orchestration.cycles import goes_on, next_cycle
+    from adsl.orchestration.queue import Queue
+
+    if state.status is Status.AWAITING_APPROVAL or not goes_on(state) or not state.iterations:
+        return
+    registry = JobRegistry.for_profile(lab.profile(state.request.profile))
+    job_type = registry.get(state.iterations[0].design.job_type)
+    item = next_cycle(state, job_type, lab.settings.language)
+    number = Queue(lab.db_path).add(item)
+    _echo(f"cycle {item.request.cycle} of {item.request.cycles} queued as {number}, with what was learned")
 
 
 def _show(state: InvestigationState) -> None:
@@ -126,15 +142,18 @@ def init(
 @app.command(name="new-profile")
 def add_profile(
     name: Annotated[str, typer.Argument(help="Lower case letters, digits, - and _.")],
-    data: Annotated[Path, typer.Option(help="Folder with your parquet files; created if missing.")],
+    data: Annotated[Path, typer.Option(help="Folder with your data files; created if missing.")],
+    kind: Annotated[
+        str, typer.Option(help="tables (parquet) or images (.npz, or .zip with a folder per class).")
+    ] = "tables",
     llm: Annotated[
         bool,
         typer.Option("--llm", help="Let the model see column names, parameters and metrics; never rows."),
     ] = False,
 ) -> None:
-    """Create a profile for the tables in one of your folders."""
+    """Create a profile for the data in one of your folders."""
     try:
-        _echo(f"created {new_profile(_lab(), name, data.resolve(), llm)}")
+        _echo(f"created {new_profile(_lab(), name, data.resolve(), llm, kind)}")
     except (ConfigError, OSError) as exc:
         raise _fail(exc) from None
 
@@ -194,6 +213,17 @@ def run(
     papers: Annotated[
         bool, typer.Option("--papers", help="Search published papers first; you approve the searches.")
     ] = False,
+    explore: Annotated[
+        bool, typer.Option(help="With a table: the team studies it before planning (5 model calls).")
+    ] = True,
+    cycles: Annotated[
+        int,
+        typer.Option(min=1, max=6, help="If rejected or inconclusive, start again with what was learned."),
+    ] = 1,
+    autonomous: Annotated[
+        bool,
+        typer.Option("--autonomous", help="With --cycles: approving one plan covers the next cycles."),
+    ] = False,
     project: Annotated[
         str | None,
         typer.Option(help="Learn from this project's earlier investigations, and teach the next ones."),
@@ -243,17 +273,25 @@ def run(
             if max_calls is not None
             else 12
             if variants
-            else max(12, 3 * rounds + 6 if tracks else max_iterations + 5) + 2 * papers,
+            else max(12, 3 * rounds + 6 if tracks else max_iterations + 5)
+            + 2 * papers
+            + 7 * (explore and bool(dataset))
+            + 4 * (cycles > 1),
             max_runtime_minutes=max_minutes,
             approval_required=require_approval,
             tracks=tracks,
             max_rounds=rounds,
             pause_after_review=review,
             papers=papers,
+            explore=explore,
+            cycles=cycles,
+            autonomous=autonomous,
             project=project,
             consult=consult,
             follows=prior.request.investigation_id if follow else None,
         )
+        if autonomous and cycles < 2:
+            raise ValueError("--autonomous needs --cycles")
         if review and not tracks:
             raise ValueError("--review needs --tracks")
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -271,7 +309,7 @@ def run(
 
 def _follow_up(lab: Lab, prior: InvestigationState, profile: str, offline: bool):
     from adsl.execution.registry import JobRegistry, RegistryError
-    from adsl.orchestration.tracks import continue_from
+    from adsl.orchestration.cycles import carry_on
 
     job_type = None
     if prior.iterations:
@@ -279,7 +317,7 @@ def _follow_up(lab: Lab, prior: InvestigationState, profile: str, offline: bool)
             job_type = JobRegistry.for_profile(lab.profile(profile)).get(prior.iterations[0].design.job_type)
         except (ConfigError, RegistryError) as exc:
             raise _fail(exc) from None
-    return continue_from(prior, job_type, offline=offline)
+    return carry_on(prior, job_type, offline=offline)
 
 
 @app.command()
@@ -356,6 +394,7 @@ def approve(
         _echo(f"the lab is busy: approval queued as {number}; 'adsl work' continues it")
         return
     _show(done)
+    _start_again(lab, done)
     if done.status is Status.FAILED:
         raise typer.Exit(1)
 
@@ -450,6 +489,7 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
             raise
         requests.finish(number, "done", str(state.status))
         _show(state)
+        _start_again(lab, state)
 
 
 def _cap_reached(lab: Lab) -> str | None:

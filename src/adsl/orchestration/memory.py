@@ -37,12 +37,12 @@ def join(project: EarlierWork | None, followed: EarlierWork | None) -> EarlierWo
     """The followed investigation comes last: it is the closest to the new question."""
     if not project or not followed:
         return project or followed
-    return EarlierWork(
-        objective=followed.objective,
-        lessons=list(dict.fromkeys([*project.lessons, *followed.lessons]))[-MAX_LESSONS:],
-        experiments=[*project.experiments, *followed.experiments][-MAX_EARLIER_EXPERIMENTS:],
-        investigations=project.investigations,
-    )
+    update = {
+        "lessons": list(dict.fromkeys([*project.lessons, *followed.lessons]))[-MAX_LESSONS:],
+        "experiments": [*project.experiments, *followed.experiments][-MAX_EARLIER_EXPERIMENTS:],
+        "investigations": project.investigations,
+    }
+    return followed.model_copy(update=update)
 
 
 def _best(state: InvestigationState, registry: JobRegistry) -> dict | None:

@@ -7,7 +7,9 @@ validate -> triage -> design -> approval -> execute -> evaluate -+-> critic -> r
 In a sweep the loop runs the user's variants instead, scored on validation data only. The best one is then
 run once more with the holdout, and only that run can be accepted.
 
-When the request asks for papers, the librarian (library.py) works between triage and design.
+When the request asks for papers, the librarian (library.py) works between triage and design. Right before
+design, the team studies the table of a job type that has one (explore.py). Before the report, it writes what
+the next cycle should know, if there is one (cycles.py).
 
 With parallel tracks (tracks.py) every pass of the loop runs several experiments at once and an expert
 review of all of them, between evaluate and the next pass, takes the place of redesign.
@@ -44,12 +46,14 @@ from adsl.llm import prompts
 from adsl.llm.base import LLMBackend, LLMError
 from adsl.llm.gateway import Gateway, Section, make_backend
 from adsl.llm.ledger import Ledger
+from adsl.orchestration import cycles
 from adsl.orchestration.approval import answer_problem
+from adsl.orchestration.explore import ExploreFlow
 from adsl.orchestration.library import LibraryFlow
 from adsl.orchestration.lock import investigation_lock
 from adsl.orchestration.memory import MAX_INVESTIGATIONS, join, recall
 from adsl.orchestration.store import Store, holdout_uses
-from adsl.orchestration.tracks import TrackFlow
+from adsl.orchestration.tracks import TrackFlow, without_repeating
 from adsl.redaction import redact
 from adsl.reporting.technical_report import write_report
 from adsl.tracking.mlflow_client import Tracker
@@ -76,6 +80,7 @@ class Engine:
         self.tracker = Tracker(lab)
         self.tracks = TrackFlow(self)
         self.library = LibraryFlow(self)
+        self.explore = ExploreFlow(self)
 
     # Public API ------------------------------------------------------------
 
@@ -236,16 +241,24 @@ class Engine:
             Stage.VALIDATE: self._validate,
             Stage.TRIAGE: self._triage,
             Stage.LIBRARY: self.library.step,
+            Stage.EXPLORE: self.explore.step,
             Stage.DESIGN: self._design,
             Stage.APPROVAL: self._approval,
             Stage.EXECUTE: self._execute,
             Stage.EVALUATE: self._evaluate,
             Stage.EXPERT: self.tracks.review,
             Stage.CRITIC: self._critic,
+            Stage.RETROSPECTIVE: lambda state: cycles.retrospective(self, state),
             Stage.REPORT: self._report,
         }
         try:
             while state.status is Status.RUNNING and state.stage is not Stage.DONE:
+                if state.stage is Stage.DESIGN and state.exploration is None and self.explore.wanted(state):
+                    state.stage = Stage.EXPLORE  # wherever the design comes from
+                    self.store.save(state, "the team studies the table first")
+                if state.stage is Stage.REPORT and state.retrospective is None and cycles.goes_on(state):
+                    state.stage = Stage.RETROSPECTIVE
+                    self.store.save(state, "the team writes what the next cycle should know")
                 state.stage, message = handlers[state.stage](state)
                 state.active_seconds = earlier + session.elapsed
                 session.beat()
@@ -353,6 +366,9 @@ class Engine:
         needed = (
             state.request.approval_required or self.profile.approval_required or job_type.requires_approval
         )
+        if needed and state.approved_at is None and state.request.approved_in:
+            state.approved_at = datetime.now(UTC)
+            return Stage.EXECUTE, f"covered by the approval of cycle {state.request.approved_in}"
         if needed and state.approved_at is None:
             state.status = Status.AWAITING_APPROVAL
             return Stage.APPROVAL, "waiting for human approval"
@@ -570,7 +586,14 @@ class Engine:
             return [str(exc)]
         return design_problems(design, job_type)
 
-    def _model_design_problems(self, design: ExperimentDesign) -> list[str]:
+    def data_problems(self, state: InvestigationState, job_type: JobType, params) -> list[str]:
+        """What the study of the table says about a model's proposal. The person's own design is free."""
+        columns = self.explore.columns(state)
+        if not job_type.check or not columns:
+            return []
+        return job_type.check(params, columns, state.exploration.facts)
+
+    def _model_design_problems(self, state: InvestigationState, design: ExperimentDesign) -> list[str]:
         """The same checks, plus the choices that belong to the user."""
         if problems := self._design_problems(design):
             return problems
@@ -578,7 +601,8 @@ class Engine:
         params = self.registry.validate_params(design.job_type, design.parameters)
         fields = job_type.params_model.model_fields
         changed = [n for n in job_type.user_params if getattr(params, n) != fields[n].default]
-        return [f"only the user's design file can set {', '.join(changed)}"] if changed else []
+        found = [f"only the user's design file can set {', '.join(changed)}"] if changed else []
+        return found + self.data_problems(state, job_type, params)
 
     def _ask_design(self, state: InvestigationState) -> ExperimentDesign:
         catalog = [self._describe(self.registry.get(name)) for name in self.registry.names]
@@ -590,7 +614,9 @@ class Engine:
         ]
 
         def problems(answer: ExperimentDesign) -> list[str]:
-            return self._model_design_problems(answer) + self.library.citation_problems(state, answer.papers)
+            return self._model_design_problems(state, answer) + self.library.citation_problems(
+                state, answer.papers
+            )
 
         return self._gateway.ask("design", prompts.DESIGN, sections, ExperimentDesign, problems=problems)
 
@@ -610,6 +636,7 @@ class Engine:
             except ValueError as exc:
                 return [str(exc)]
             found = ["these parameters were already tried"] if params in tried else []
+            found += self.data_problems(state, job_type, params)
             return found + self.library.citation_problems(state, answer.papers)
 
         sections = [
@@ -633,6 +660,7 @@ class Engine:
                 "mode": request.mode,
                 "number_of_datasets": len(request.datasets),
                 "max_iterations": request.max_iterations,
+                **({"cycle": f"{request.cycle} of {request.cycles}"} if request.cycles > 1 else {}),
             },
         )
 
@@ -668,7 +696,11 @@ class Engine:
             }
             for i in state.iterations
         ]
-        return Section("metrics", "experiments", {"acceptance_criteria": criteria, "iterations": history})
+        return Section(
+            "metrics",
+            "experiments",
+            {"acceptance_criteria": criteria} | without_repeating(history, "iterations"),
+        )
 
     @staticmethod
     def _sweep_history(state: InvestigationState, criteria: list[dict]) -> dict:

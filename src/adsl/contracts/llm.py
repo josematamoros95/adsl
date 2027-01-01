@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from adsl.contracts.base import Strict
 
@@ -26,6 +26,88 @@ class PaperReview(Strict):
     summary: str = Field(max_length=1500)
     findings: list[PaperFinding] = Field(default_factory=list, max_length=6)
     pitfalls: list[PaperFinding] = Field(default_factory=list, max_length=4)
+
+
+Short = Annotated[str, Field(min_length=1, max_length=600)]
+Notes = Annotated[list[Short], Field(max_length=8)]
+
+
+class DataQuestion(Strict):
+    """A measurement that a researcher asks for, from a fixed list. Calendar parts count as columns:
+    hour, weekday, weekend, month."""
+
+    kind: Literal["target_by", "correlation", "interaction", "flat_runs", "missing"] = Field(
+        description="target_by: mean target per level or range of column, within by if given; correlation: "
+        "of column so many rows (lag) before with the target, per group of by; interaction: what column and "
+        "by explain together; flat_runs: long runs of one target value per group of column; missing: gaps of "
+        "column in time and per group of by"
+    )
+    column: str = Field(min_length=1, max_length=200)
+    by: str | None = Field(default=None, max_length=200)
+    lag: int = Field(default=0, ge=0, le=500)
+    why: str = Field(default="", max_length=300)
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.kind == "interaction" and not self.by:
+            raise ValueError("an interaction needs by")
+        return self
+
+
+class DataFinding(Strict):
+    text: Short
+    evidence: str = Field(min_length=1, max_length=400, description="the measurement that supports it")
+    use: str = Field(
+        max_length=400, description="what to do about it when cleaning, building features or modelling"
+    )
+
+
+class DataFindings(Strict):
+    """What one researcher sees in the measurements of a table."""
+
+    findings: list[DataFinding] = Field(min_length=1, max_length=6)
+    questions: list[DataQuestion] = Field(default_factory=list, max_length=4)
+
+
+class DataDoubts(Strict):
+    doubts: Notes = Field(default_factory=list)
+
+
+class DataBrief(Strict):
+    """What the team agrees on before planning."""
+
+    summary: str = Field(min_length=1, max_length=1500)
+    cleaning: Notes = Field(description="what to drop or impute, with which option and why")
+    relations: Notes = Field(description="the relations that matter, strongest first, with their measurement")
+    features: Notes = Field(description="sets of features worth trying and the reason in the process")
+    models: Notes = Field(description="which models suit this and which hyperparameters to search")
+    risks: Notes = Field(default_factory=list, description="leakage, changes of period, doubts still open")
+
+
+class Retrospective(Strict):
+    """What the expert proposes when the criteria were not met."""
+
+    restart: bool = Field(default=True, description="whether another cycle can really find something new")
+    reason: str = Field(default="", max_length=600)
+    learned: Notes = Field(default_factory=list, description="what the measurements support, with the number")
+    refuted: Notes = Field(default_factory=list, description="ideas that failed: do not repeat them")
+    open_questions: Notes = Field(default_factory=list, description="what to look at in the data next time")
+    next_directions: Notes = Field(default_factory=list, description="what to try, most promising first")
+
+
+class Objections(Strict):
+    """The critic on starting again."""
+
+    agrees: bool = Field(description="with the decision to start again or to stop")
+    objections: Notes = Field(default_factory=list)
+
+
+class Focus(Strict):
+    """How triage frames the next cycle. The question, the data and the criteria stay as they are."""
+
+    focus: Short
+    look_first: Notes = Field(default_factory=list, description="what the researchers should measure first")
+    leave_out: Notes = Field(default_factory=list, description="what is not worth another experiment")
 
 
 class Triage(Strict):

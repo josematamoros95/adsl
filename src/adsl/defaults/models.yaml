@@ -14,12 +14,18 @@ routing:                       # stage -> model alias
   triage: fast
   queries: fast                # the librarian's searches
   papers: reasoning            # and the summary of what was found
+  explore: reasoning           # the researchers who study the table
+  doubts: reasoning            # the critic on what they found
+  brief: reasoning             # what the team agrees on
   help: fast                   # a question between tracks
   design: reasoning
   redesign: reasoning
   plan: reasoning              # proposes the parallel tracks
   expert: reasoning            # reviews all the tracks together
   critic: reasoning
+  retrospective: reasoning     # whether to start again, and with what
+  objections: reasoning        # the critic on that
+  focus: fast                  # triage frames the next cycle
 max_escalations_per_stage: 1   # fast -> reasoning
 min_triage_confidence: 0.6     # below this, triage is escalated
 

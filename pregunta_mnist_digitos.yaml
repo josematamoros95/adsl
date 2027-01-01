@@ -1,0 +1,8 @@
+# Only the question and the goal: the ADSL team decides the cleaning, the augmentation and the networks.
+hypothesis: Experimento de referencia con todas las opciones por defecto.
+rationale: Punto de partida para comparar las propuestas del equipo.
+job_type: image_classification
+parameters: {}
+objective_metric: accuracy
+acceptance_criteria:
+  - {metric: accuracy, op: ">=", threshold: 0.994}   # on validation and on the 10,000 images of the official test

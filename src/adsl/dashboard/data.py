@@ -22,6 +22,7 @@ from adsl.contracts.result import Diagnostics
 from adsl.eda import ID_PATTERN, EdaReport
 from adsl.execution.registry import JobRegistry
 from adsl.llm.ledger import night_of
+from adsl.orchestration.explore import ANALYSTS
 from adsl.orchestration.store import HOLDOUT_LOOKS, holdout_uses
 from adsl.reporting.language import speaker, translate
 
@@ -48,6 +49,8 @@ TOKEN_GROUPS = {
     "model": ("COALESCE(reported_model, model)", _MOST_FIRST),
 }
 _CALLERS = {"triage": "triage", "design": "planner", "plan": "planner", "redesign": "planner"}
+_CALLERS |= {"doubts": "critic", "brief": "expert", "retrospective": "expert"}
+_CALLERS |= {"objections": "critic", "focus": "triage"}
 _CALLERS |= {"queries": "librarian", "papers": "librarian", "expert": "expert", "critic": "critic"}
 
 
@@ -230,6 +233,16 @@ def detail(lab: Lab, investigation_id: str, *, full: bool = True) -> dict | None
             and state.library.model_dump(
                 mode="json", exclude={"papers": {"__all__": {"excerpt", "abstract"}}}
             ),
+            "cycle": request.cycle,
+            "cycles": request.cycles,
+            "retrospective": state.retrospective
+            and state.retrospective.model_dump()
+            | {"objections": state.objections, "focus": state.focus and state.focus.focus},
+            "inherited": state.earlier
+            and state.earlier.model_dump(
+                include={"outcome", "retrospective", "objections", "focus"}, exclude_none=True
+            ),
+            "exploration": _exploration(state),
             "follows": request.follows and str(request.follows),
             "notes": state.notes,
             "triage": state.triage and state.triage.model_dump(),
@@ -280,6 +293,8 @@ def office(state: InvestigationState, calls: list[dict]) -> list[dict]:
     if state.request.papers:
         found = state.library and state.library.review
         people.insert(1, model("librarian", "Librarian", found and found.summary))
+    for number, facts in enumerate(_analysts(state)):
+        people.append(facts | {"id": f"scientist-{number}", "name": facts["track"]})
     latest: dict[str, Iteration] = {}
     for iteration in state.iterations:
         latest[iteration.track or "Scientist"] = iteration
@@ -354,10 +369,51 @@ def _benches(state: InvestigationState | None, language: str) -> list[dict]:
         taken[0] = state.iterations[-1]
     say = speaker(language)
     people = []
+    studying = dict(enumerate(_analysts(state)))
     for number, iteration in enumerate(taken):
-        facts = _scientist(state, iteration) if iteration else _idle("scientist")
+        facts = _scientist(state, iteration) if iteration else studying.get(number) or _idle("scientist")
         title = say("Investigadora" if number % 2 else "Investigador", "Researcher")  # as they are drawn
         people.append(facts | {"id": f"scientist-{number}", "name": f"{title} {number + 1}"})
+    return people
+
+
+def _exploration(state: InvestigationState) -> dict | None:
+    found = state.exploration
+    if not found:
+        return None
+    return found.model_dump(mode="json", exclude={"facts", "answers"}) | {
+        "measured": found.facts is not None,
+        "answers": len(found.answers),
+    }
+
+
+def _analysts(state: InvestigationState | None) -> list[dict]:
+    """The researchers while they study the table, before there are experiments."""
+    if not state or state.iterations or not (state.exploration or state.stage is Stage.EXPLORE):
+        return []
+    done = state.exploration.analysts if state.exploration else []
+    studying = state.status is Status.RUNNING and state.stage is Stage.EXPLORE
+    people = []
+    for number, name in enumerate(ANALYSTS):
+        found = done[number] if number < len(done) else None
+        doing = "done" if found else "thinking" if studying and number == len(done) else "queued"
+        says = " ".join(f.text for f in found.findings) if found else f"{name}: studying the table"
+        people.append(
+            {
+                "role": "scientist",
+                "helper": None,
+                "doing": doing if found or studying else "idle",
+                "says": says,
+                "since": None,
+                "result": f"{len(found.findings)} findings" if found else None,
+                "decision": None,
+                "tracked": False,
+                "final": False,
+                "track": name,
+                "round": 0,
+                "task": f"{state.request.investigation_id}/{name}",
+            }
+        )
     return people
 
 
@@ -565,6 +621,7 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
     no_output = {
         Stage.TRIAGE: state.triage is None,
         Stage.LIBRARY: not (state.library and state.library.review),
+        Stage.EXPLORE: not (state.exploration and state.exploration.facts),
         Stage.DESIGN: not state.iterations,
         Stage.CRITIC: state.critique is None,
     }
@@ -573,6 +630,10 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
         if stage is Stage.EXPERT and not state.request.tracks:
             continue
         if stage is Stage.LIBRARY and not state.request.papers:
+            continue
+        if stage is Stage.RETROSPECTIVE and not state.retrospective and state.stage is not stage:
+            continue
+        if stage is Stage.EXPLORE and not state.exploration and state.stage is not stage:
             continue
         if index == position:
             status = "current" if unfinished else "stopped"

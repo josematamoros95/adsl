@@ -47,10 +47,88 @@ PAPERS = (
     "papers that do not help; empty lists are a valid answer."
 )
 
+_EXPLORE = (
+    "You are one of three researchers who study the data before anyone models it. The engine measured it:"
+    " 'table' holds those measurements, of a table or of images. When the target is a class, a relation "
+    "is how well an input tells the classes apart. Read what your colleagues found, build on it, correct "
+    "it if the measurements disagree and do not repeat it. Every finding needs a number from the context "
+    "and a consequence for the work. When earlier_investigations is present this is a new cycle: do not "
+    "find the same again; start from its focus and retrospective and explain where its best model failed."
+    " Ask up to four questions where a measurement would settle something that matters; the engine "
+    "answers them for the whole team. Your part: "
+)
+
+EXPLORE_QUALITY = _EXPLORE + (
+    "data quality. Look for zeros and flat runs that are failures and not real behaviour, values far from "
+    "their series, gaps, units or scales that differ, periods or groups that should not teach a model, and "
+    "whether each problem also exists in validation. For classes or images: repeated rows, equal inputs "
+    "with different classes, rare classes and blank images. Say what to drop from training, what to impute "
+    "and what to leave alone because it is real."
+)
+
+EXPLORE_RELATIONS = _EXPLORE + (
+    "relations. Find the inputs that matter and how: relations that appear only inside a series or change "
+    "sign between groups, cycles of the calendar, delays, curves, pairs that explain more together, and "
+    "inputs that say the same. For classes: which ones are confused "
+    "and what would tell them apart. Tell strong relations from suggestive ones."
+)
+
+EXPLORE_PROCESS = _EXPLORE + (
+    "the process behind the data. From the objective and the column names, say what physically or "
+    "commercially drives the target, whether the measured relations agree with that, which inputs would be "
+    "unknown when predicting or leak the target, what changes between periods, and which features the "
+    "process suggests that nobody has mentioned. For images: which changes of an image (moving, turning, "
+    "mirroring, slanting) keep its class, and what a network must see."
+)
+
+EXPLORE_DOUBTS = (
+    "Question what three researchers found in the data, using the measurements and the answers to their "
+    "questions. Point out conclusions that the numbers do not support, cleaning that would remove real "
+    "behaviour, relations explained by something else, leakage and what was overlooked. Be concrete and "
+    "brief; an empty list is valid when the evidence is good."
+)
+
+EXPLORE_BRIEF = (
+    "You are the senior expert. Close the study of the data: weigh what the researchers found, the answers "
+    "measured for them and the critic's doubts, settle disagreements with the measurements and write what "
+    "the team agrees on, for whoever plans the experiments. Be specific: name columns, groups, runs and "
+    "thresholds. Keep only what the evidence supports and list open doubts as risks."
+)
+
+RETROSPECTIVE = (
+    "You are the senior expert. The investigation ends without meeting its criteria, and another cycle can "
+    "start again with what this one leaves. Decide whether it is worth it (restart) and why: yes if there "
+    "are directions really different from what was tried or something in the data still to explain, no if it "
+    "would only repeat. Write what the team must know: what the measurements support, which ideas were "
+    "refuted, what to look at in the data to explain where the best model fails, and which directions are "
+    "really different from what was tried. If the outcome says that a result did not hold in a later period, "
+    "say what may have made validation optimistic. Do not guess values that are not shown. When "
+    "objections_of_the_critic is present, answer them: correct your proposal or keep it with a reason."
+)
+
+OBJECTIONS = (
+    "You are the critic. The expert proposes to start the investigation again, or to stop. Check it "
+    "against the measurements: lessons that they do not support, ideas already refuted that come back, "
+    "directions that only chase the validation value, and problems of the data that nobody plans to "
+    "look at. Say whether you agree with the decision and give your objections; an empty list is valid."
+)
+
+FOCUS = (
+    "You receive the investigation again for a new cycle. With what the expert proposes and the critic "
+    "objects, say in one sentence what this cycle must find out, what the researchers should measure first "
+    "and what to leave out. The question, the data, the criteria and the limits stay exactly as they are."
+)
+
 _BACKGROUND = (
     " When earlier_investigations is present, build on it and do not repeat what failed, unless the "
-    "question is different. When theoretical_basis is present, use it as a source of ideas, never as "
-    "evidence about this data, and list in papers only the ids that a proposal really relies on."
+    "question is different. If it has a retrospective, this is a new cycle: follow its directions, do not "
+    "retry what it refuted, answer the objections of the critic and keep to its "
+    "focus. When theoretical_basis is present, use it as a source of ideas, never as "
+    "evidence about this data, and list in papers only the ids that a proposal really relies on. When "
+    "team_brief is present, start from it: every proposal says how it cleans the training rows, how it fills "
+    "gaps, which set of features it uses and why the process suggests it, and a grid with the few "
+    "hyperparameters that matter most for its model. Use only column names listed in table. Compare "
+    "different models and different sets of features, not only settings."
 )
 
 DESIGN = (
@@ -122,6 +200,8 @@ REPAIR = "Your previous reply was rejected. Return a corrected JSON object and n
 
 PROMPT_VERSION = hashlib.sha256(
     "\0".join(
-        [SYSTEM, TRIAGE, QUERIES, PAPERS, DESIGN, REDESIGN, PLAN, PLAN_TRACKS, HELP, EXPERT, CRITIC, REPAIR]
+        [SYSTEM, TRIAGE, QUERIES, PAPERS, EXPLORE_QUALITY, EXPLORE_RELATIONS, EXPLORE_PROCESS, EXPLORE_DOUBTS]
+        + [EXPLORE_BRIEF, DESIGN, REDESIGN, PLAN, PLAN_TRACKS, HELP, EXPERT, CRITIC, REPAIR, RETROSPECTIVE]
+        + [OBJECTIONS, FOCUS]
     ).encode()
 ).hexdigest()[:12]

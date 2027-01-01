@@ -77,12 +77,18 @@ class Routing(Strict):
     triage: Alias = "fast"
     queries: Alias = "fast"
     papers: Alias = "reasoning"
+    explore: Alias = "reasoning"
+    doubts: Alias = "reasoning"
+    brief: Alias = "reasoning"
     design: Alias = "reasoning"
     redesign: Alias = "reasoning"
     plan: Alias = "reasoning"
     help: Alias = "fast"
     expert: Alias = "reasoning"
     critic: Alias = "reasoning"
+    retrospective: Alias = "reasoning"
+    objections: Alias = "reasoning"
+    focus: Alias = "fast"
 
 
 class Quota(Strict):
@@ -213,14 +219,22 @@ def load_lab(home: Path | None = None) -> Lab:
     )
 
 
-def new_profile(lab: Lab, name: str, data: Path, llm: bool) -> Path:
-    """A profile for the parquet tables of one folder. Never overwrites."""
+DATA_KINDS = {
+    "tables": ["tabular_regression", "tabular_classification"],
+    "images": ["image_classification"],
+}
+
+
+def new_profile(lab: Lab, name: str, data: Path, llm: bool, kind: str = "tables") -> Path:
+    """A profile for the tables or the images of one folder. Never overwrites."""
+    if kind not in DATA_KINDS:
+        raise ConfigError(f"unknown kind of data: {kind}; choose from {', '.join(DATA_KINDS)}")
     try:
         profile = Profile(
             name=name,
-            description=f"Tables in {data.name}.",
-            plugins=["adsl.jobs.tabular_regression"],
-            job_types=["tabular_regression"],
+            description=f"{kind.capitalize()} in {data.name}.",
+            plugins=[f"adsl.jobs.{job}" for job in DATA_KINDS[kind]],
+            job_types=DATA_KINDS[kind],
             data_roots=[str(data)],
             data_policy=DataPolicy(llm_enabled=llm, allowed_payload=["metadata", "metrics"] if llm else []),
         )

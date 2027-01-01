@@ -1,0 +1,9 @@
+# Only the question and the goal: the ADSL team decides the cleaning, the features and the models.
+hypothesis: Experimento de referencia con todas las opciones por defecto.
+rationale: Punto de partida para comparar las propuestas del equipo.
+job_type: tabular_classification
+parameters:
+  target: falla_aps
+objective_metric: macro_f1
+acceptance_criteria:
+  - {metric: macro_f1, op: ">=", threshold: 0.91}   # the reference gives 0.888

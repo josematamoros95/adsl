@@ -58,6 +58,7 @@ const Office = (() => {
   const THINKING = {
     triage: ["leyendo", "reading"], planner: ["planificando", "planning"],
     librarian: ["buscando papers", "searching papers"],
+    scientist: ["estudiando los datos", "studying the data"],
     expert: ["decidiendo", "deciding"], critic: ["revisando", "reviewing"],
   };
   const COLORS = {

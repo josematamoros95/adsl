@@ -11,6 +11,7 @@ the measurement on the holdout can accept it.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
@@ -31,6 +32,7 @@ from adsl.execution.job_types import JobType
 from adsl.llm import prompts
 from adsl.llm.base import LLMError
 from adsl.llm.gateway import Section
+from adsl.orchestration.explore import ExploreFlow
 from adsl.orchestration.library import LibraryFlow
 
 if TYPE_CHECKING:
@@ -68,6 +70,7 @@ class TrackFlow:
             iteration.evaluation = found
             engine._track(state, lambda i=iteration: engine.tracker.log_iteration(state, i))
         last = state.iterations[-1]
+        self._note_failures(state)
         if last.final:
             reason = f"{last.track}, iteration {self._source(state, last)}: {last.evaluation.rationale}"
             if last.result.status != "succeeded":
@@ -238,7 +241,7 @@ class TrackFlow:
             if answer.job_type not in names:
                 return [f"job_type must be one of {names}"]
             job_type = engine.registry.get(answer.job_type)
-            found = [p for _, design in designs(answer) for p in engine._model_design_problems(design)]
+            found = [p for _, design in designs(answer) for p in engine._model_design_problems(state, design)]
             if found:
                 return list(dict.fromkeys(found))
             first = engine.registry.validate_params(answer.job_type, answer.tracks[0].parameters)
@@ -313,6 +316,7 @@ class TrackFlow:
             ),
             engine._history_section(state, holdout=False),
             self.reviews_section(state),
+            *self.failures_section(state),
             *self.context(state),
         ]
         return engine._gateway.ask("expert", prompts.EXPERT, sections, ExpertReview, problems=problems)
@@ -357,24 +361,46 @@ class TrackFlow:
     # Context ---------------------------------------------------------------
 
     @staticmethod
-    def context(state: InvestigationState) -> list[Section]:
+    def context(state: InvestigationState, brief: bool = True) -> list[Section]:
         """What the person said, what earlier investigations found and what papers say, if anything."""
         found = []
         if state.notes:
             found.append(Section("metadata", "guidance_from_the_person", state.notes))
         if state.earlier:
+            data = state.earlier.model_dump(exclude={"investigations"}, exclude_none=True)
+            data |= without_repeating(data["experiments"], "experiments")
             found.append(
                 Section(
-                    "metrics", "earlier_investigations", state.earlier.model_dump(exclude={"investigations"})
+                    "metrics",
+                    "earlier_investigations",
+                    data,
                 )
             )
-        return found + LibraryFlow.section(state)
+        return found + LibraryFlow.section(state) + (ExploreFlow.section(state) if brief else [])
 
     @staticmethod
     def reviews_section(state: InvestigationState) -> Section:
         fields = {"summary", "lessons", "decision", "chosen_iteration", "stopped"}
         reviews = [{"round": r.round} | r.review.model_dump(include=fields) for r in state.reviews]
         return Section("metrics", "expert_reviews_so_far", reviews)
+
+    def _note_failures(self, state: InvestigationState) -> None:
+        """Keep where the best experiment so far fails, for the expert and for the next cycle."""
+        metric = state.iterations[0].design.objective_metric
+        done = [i for i in state.iterations if not i.final and i.result and metric in i.result.metrics]
+        if not done:
+            return
+        best = self._best(state, done)
+        folder = self.engine.lab.workspaces / str(state.request.investigation_id)
+        try:
+            text = (folder / f"iteration-{best.number:02d}" / "errors.json").read_text(encoding="utf-8")
+            state.failures = {"experiment": f"{best.track}, iteration {best.number}"} | json.loads(text)
+        except (OSError, ValueError):
+            state.failures = None  # this job type does not say
+
+    @staticmethod
+    def failures_section(state: InvestigationState) -> list[Section]:
+        return [Section("metrics", "where_the_best_fails", state.failures)] if state.failures else []
 
     def relies_on(self, state: InvestigationState, iteration: Iteration) -> dict[str, float]:
         """The columns a model leans on most: names and importances, never values."""
@@ -435,6 +461,8 @@ class TrackFlow:
                 errors = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:5]]
                 found.append(f"track {step.track!r}: {'; '.join(errors)}")
                 continue
+            problems = self.engine.data_problems(state, job_type, params)
+            found += [f"track {step.track!r}: {text}" for text in problems]
             if params in seen:
                 found.append(f"track {step.track!r} repeats an experiment that was already tried or planned")
             seen.append(params)
@@ -452,6 +480,17 @@ class TrackFlow:
         """The iteration that the final run repeats."""
         same = (i for i in state.iterations if not i.final and i.track == final.track)
         return next(i.number for i in same if i.design.parameters == final.design.parameters)
+
+
+def without_repeating(records: list[dict], name: str) -> dict:
+    """Records with `parameters`: what is the same in all of them is said once, and equal ones too."""
+    records = [r for n, r in enumerate(records) if r not in records[:n]]
+    if len(records) < 2:
+        return {name: records}
+    given = [r["parameters"] for r in records]
+    same = {k: v for k, v in given[0].items() if all(k in one and one[k] == v for one in given)}
+    short = [r | {"parameters": {k: v for k, v in r["parameters"].items() if k not in same}} for r in records]
+    return {f"parameters_of_all_{name}": same, name: short}
 
 
 def best_iteration(among: list[Iteration], job_type: JobType, design: ExperimentDesign) -> Iteration:

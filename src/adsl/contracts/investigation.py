@@ -8,7 +8,17 @@ from uuid import UUID, uuid4
 from pydantic import Field, field_validator
 
 from adsl.contracts.base import Strict
-from adsl.contracts.llm import Critique, ExperimentDesign, ExpertReview, PaperReview, Triage
+from adsl.contracts.llm import (
+    Critique,
+    DataBrief,
+    DataFindings,
+    ExperimentDesign,
+    ExpertReview,
+    Focus,
+    PaperReview,
+    Retrospective,
+    Triage,
+)
 from adsl.contracts.result import Evaluation, ExperimentResult
 from adsl.redaction import contains_secret
 
@@ -30,6 +40,11 @@ class InvestigationRequest(Strict):
     max_rounds: int = Field(default=3, ge=1, le=8)  # with tracks: joint expert reviews at most
     pause_after_review: bool = False  # with tracks: a person confirms every expert decision
     papers: bool = False  # search published papers first, with queries that a person approves
+    explore: bool = True  # the team studies the table before planning
+    cycle: int = Field(default=1, ge=1, le=6)
+    cycles: int = Field(default=1, ge=1, le=6)  # start again with what was learned, this many at most
+    autonomous: bool = False  # the approval of one cycle covers the plans of the next ones
+    approved_in: UUID | None = None  # that cycle; only the engine sets it, never a request of a person
     # Investigations of one project learn from each other; without it, a request stands alone.
     project: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,59}$")
     consult: bool = True  # with tracks: one that fails or falls behind may ask the best one, once a round
@@ -58,12 +73,14 @@ class Stage(StrEnum):
     VALIDATE = "validate_request"
     TRIAGE = "triage"
     LIBRARY = "library"  # only when the request asks for papers
+    EXPLORE = "explore_data"  # only for tables
     DESIGN = "design"
     APPROVAL = "approval_gate"
     EXECUTE = "execute_job"
     EVALUATE = "evaluate_result"
     EXPERT = "expert_review"  # only with parallel tracks
     CRITIC = "critic_review"
+    RETROSPECTIVE = "retrospective"  # only before another cycle
     REPORT = "report"
     DONE = "done"
 
@@ -115,6 +132,13 @@ class EarlierWork(Strict):
     lessons: list[str] = Field(default_factory=list)
     experiments: list[dict[str, Any]] = Field(default_factory=list)
     investigations: list[str] = Field(default_factory=list)  # of the same project
+    # From the cycle before, when this one continues it.
+    outcome: str | None = None  # whether a result held on the holdout, never its value
+    brief: DataBrief | None = None
+    failures: dict[str, Any] | None = None
+    retrospective: Retrospective | None = None
+    objections: list[str] = Field(default_factory=list)
+    focus: Focus | None = None
 
 
 class Paper(Strict):
@@ -146,6 +170,21 @@ class Library(Strict):
     problems: list[str] = Field(default_factory=list)
 
 
+class Analyst(DataFindings):
+    name: str
+
+
+class Exploration(Strict):
+    """What the team learned about the table before planning. Measured without the holdout."""
+
+    facts: dict[str, Any] | None = None
+    analysts: list[Analyst] = Field(default_factory=list)
+    answers: list[dict[str, Any]] = Field(default_factory=list)  # to the researchers' questions
+    doubts: list[str] = Field(default_factory=list)
+    brief: DataBrief | None = None
+    problems: list[str] = Field(default_factory=list)
+
+
 class InvestigationState(Strict):
     """Everything persisted between stages. Never holds datasets, clients or secrets."""
 
@@ -166,6 +205,11 @@ class InvestigationState(Strict):
     notes: list[str] = Field(default_factory=list)  # guidance written by the person
     earlier: EarlierWork | None = None
     library: Library | None = None
+    exploration: Exploration | None = None
+    failures: dict[str, Any] | None = None  # where the best experiment fails on validation data
+    retrospective: Retrospective | None = None
+    objections: list[str] = Field(default_factory=list)  # of the critic to starting again
+    focus: Focus | None = None  # of the next cycle, by triage
     critique: Critique | None = None
     critic_note: str | None = None
     mlflow_run_id: str | None = None

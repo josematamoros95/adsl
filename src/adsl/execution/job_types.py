@@ -56,6 +56,13 @@ class JobType:
     requires_approval: bool = False
     question_params: tuple[str, ...] = ()  # data, target and split: variants of a sweep cannot change them
     user_params: tuple[str, ...] = ()  # only a design file may set them, never a model
+    # Measures the data for the team, which studies it before anything is planned.
+    explorer: JobType | None = None
+    explorer_params: dict = field(default_factory=dict)
+    # Parameters that make validation harder, for the cycle after a result that did not hold.
+    stricter: Callable[[dict], dict] | None = None
+    # Problems of a model's parameters given the columns and the measurements of the explored data.
+    check: Callable[[BaseModel, list[str], dict | None], list[str]] | None = None
 
     @property
     def holdout_metrics(self) -> set[str]:

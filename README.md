@@ -455,6 +455,65 @@ over gaps in time. Every run also explains its validation errors: by quarter of 
 target, how much is a constant offset, and which inputs moved since training. The expert reasons from that.
 Set `previous_value_known: false` in the design file if the target is not measured in operation: otherwise a model must beat repeating its last value. Only you can set it, never a model.
 
+### The team studies the data first
+
+With a table (`tabular_regression`), nobody plans until the team has studied it:
+
+```text
+measure -> data quality -> relations -> process -> their questions are measured -> critic -> agreement -> plan
+```
+
+The engine measures the training and validation periods, never the holdout. Three researchers read those measurements
+in turn, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions the
+findings and the expert writes the agreement: what to clean, which relations matter, which features and models to try.
+The planner and the expert start from it, and the page and the report show it. The model receives column names and
+statistics (levels, ranges, correlations), never rows or text values. It takes 5 model calls; `--no-explore` skips it. A
+sweep of `variants` only gets the measurements.
+
+Proposals then choose from a fixed catalogue, checked before it runs:
+
+| Step | Options |
+|---|---|
+| Cleaning, training rows only | `drop_zero_runs`, `drop_flat_runs`, `drop_outliers` |
+| Gaps in the inputs | `impute`: `median`, `series_median`, `forward_fill` |
+| Features | `calendar`, `categorical`, `history` (usual target of a group, without the row's own period), `log_features`, `interactions`, `lags`, `rolling_windows`; `features` picks a subset |
+| Several series in one table | `series`: the columns that tell them apart |
+| Models | `hist_gradient_boosting`, `random_forest`, `extra_trees`, `ridge` |
+| Grid search, required in model proposals | `grid`: up to 12 combinations, chosen on the end of training, never on validation |
+
+`target_transform: log1p` in the design file measures everything on log(1 + target), so `rmse` is the RMSLE.
+
+## Kinds of data
+
+| Data | Job type | Split |
+|---|---|---|
+| Table with dates, a number to predict | `tabular_regression` | in time order |
+| Table without dates, a number | `tabular_regression` without `time_column` | random |
+| Table, a class to predict | `tabular_classification` | in time order, or random with the same shares of the classes; `group_column` keeps together the rows of a patient or a machine |
+| Small images, a class | `image_classification` | the one of the data, or random |
+
+`adsl new-profile name --data folder --llm` makes a profile for tables, and `--kind images` for images. Images come
+as `.npz` (arrays `images`, `labels` and an optional `split`: 0 training, 1 validation, 2 holdout) or as `.zip`
+with a folder per class, optionally inside `train/`, `validation/` and `test/`. The team studies some twenty
+numbers measured on each image, never the pixels or the names of files and classes. The networks need PyTorch;
+the CPU version is enough and small: `pip install torch --index-url https://download.pytorch.org/whl/cpu`.
+A training that would not fit its time limit is refused before it starts. Text, audio and long signals are not
+supported yet.
+
+## Starting again with what was learned
+
+`--cycles 3` lets the team start again, up to three cycles in total, when an investigation ends rejected or
+inconclusive. The expert proposes to start again or to stop, the critic objects, the expert answers if they
+disagree, and triage gives the next cycle its focus. The new investigation keeps the data, the question and the
+criteria. Its researchers and planner receive the lessons, the objections, the earlier study, and where the best
+model failed (by month, by group and by series), and the best experiment is their reference. A person approves
+each plan, unless `--autonomous` says that the approval of one covers the next ones. `adsl work` runs the cycles.
+
+A cycle is told whether the result held on the holdout, never a value measured there. If it did not hold,
+validation becomes the mean of several periods (`validation_periods`), each trained only on what came before
+it. Every cycle that reaches the holdout has looked at it once more, which the report counts: confirm the last
+result on new data. `--follow <id>` does the same by hand.
+
 ### Data exploration
 
 `adsl eda` writes `reports/eda/<id>/report.md` (to share) and `eda.json`, shown under "Data

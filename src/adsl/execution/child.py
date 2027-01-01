@@ -46,7 +46,7 @@ def child_main(
 
         from adsl.execution.job_types import JobContext, JobOutput
 
-        job_type = next(jt for jt in _job_types(import_module(module)) if jt.run.__name__ == function)
+        job_type = _job_type(import_module(module), function)
         output = job_type.run(
             JobContext(
                 params=job_type.params_model.model_validate_json(params_json),
@@ -73,9 +73,11 @@ def child_main(
         log.flush()
 
 
-def _job_types(module):
+def _job_type(module, function: str):
+    """The module's own job: it may also import others, whose functions have the same name."""
     from adsl.execution.job_types import JobType
 
     for value in vars(module).values():
-        if isinstance(value, JobType):
-            yield value
+        if isinstance(value, JobType) and value.run is getattr(module, function):
+            return value
+    raise LookupError(f"{module.__name__} has no job with the function {function}")

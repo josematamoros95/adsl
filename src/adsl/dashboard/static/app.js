@@ -5,8 +5,8 @@
 const POLL_MS = 2000;
 const LIVE_POLL_MS = 1000;
 const STAGE_NAMES = {
-  validate_request: "Validate", triage: "Triage", library: "Papers", design: "Design", approval_gate: "Approval",
-  execute_job: "Execute", evaluate_result: "Evaluate", expert_review: "Expert", critic_review: "Critic", report: "Report",
+  validate_request: "Validate", triage: "Triage", library: "Papers", explore_data: "Explore", design: "Design", approval_gate: "Approval",
+  execute_job: "Execute", evaluate_result: "Evaluate", expert_review: "Expert", critic_review: "Critic", retrospective: "Lessons", report: "Report",
   done: "Done",
 };
 const LOOP = ["design", "approval_gate", "execute_job", "evaluate_result", "expert_review"];
@@ -219,9 +219,9 @@ const DOING = {
   idle: ["esperando tarea", "waiting for a task"],
 };
 const NOW = {
-  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], library: ["buscando papers", "searching papers"], design: ["planificando", "planning"],
+  validate_request: ["validando", "validating"], triage: ["leyendo", "reading"], library: ["buscando papers", "searching papers"], explore_data: ["estudiando los datos", "studying the data"], design: ["planificando", "planning"],
   approval_gate: ["por aprobar", "to approve"], execute_job: ["corriendo", "running"], evaluate_result: ["midiendo", "measuring"],
-  expert_review: ["en decisión experta", "expert deciding"], critic_review: ["en crítica", "under review"],
+  expert_review: ["en decisión experta", "expert deciding"], critic_review: ["en crítica", "under review"], retrospective: ["sacando lecciones", "drawing lessons"],
   report: ["escribiendo informe", "writing the report"],
 };
 
@@ -257,10 +257,10 @@ function liveBoard(d) {
   const pending = d.queue.filter((r) => r.status === "pending");
   return [
     { name: tr("En cola", "Queued"), color: "#9aa7b4", cards: pending.map((r) => ({ title: r.title, detail: `${tr("turno", "number")} ${r.id}` })) },
-    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "library", "design") },
+    { name: "Plan", color: "#4f8fd8", cards: doing("validate_request", "triage", "library", "explore_data", "design") },
     { name: tr("Tu aprobación", "Your approval"), color: "#f0b429", cards: d.waiting.map((r) => ({ id: r.id, title: r.title, detail: tr("te espera a ti", "it waits for you") })) },
     { name: tr("Experimentos", "Experiments"), color: "#2fa58a", cards: doing("approval_gate", "execute_job", "evaluate_result") },
-    { name: tr("Revisión", "Review"), color: "#8a63c9", cards: doing("expert_review", "critic_review", "report", "done") },
+    { name: tr("Revisión", "Review"), color: "#8a63c9", cards: doing("expert_review", "critic_review", "retrospective", "report", "done") },
     { name: tr("Terminado", "Done"), color: "#7f8c99", cards: d.ended.map((r) => ({
       id: r.id, title: r.title, ...(OUTCOMES[r.status] || { detail: label(r.status) }) })) },
   ];
@@ -836,6 +836,28 @@ function libraryPanel(l) {
     l.problems.length > 0 && [el("h4", {}, "Problems"), el("ul", {}, l.problems.map((p) => el("li", {}, p)))]);
 }
 
+function lessonsPanel({ title, cycle, cycles, outcome, retrospective: r, objections, focus }) {
+  const list = (name, items) => items?.length > 0 && [el("h4", {}, name), el("ul", {}, items.map((t) => el("li", {}, t)))];
+  return panel(title, el("p", { class: "muted" }, `Cycle ${cycle} of ${cycles}. ${outcome || ""}`),
+    el("p", {}, `${r.restart ? "Start again" : "Stop"}: ${r.reason}`), (focus?.focus || r.focus) && el("p", {}, el("strong", {}, "Focus: "), focus?.focus || r.focus),
+    list("Objections of the critic", objections || r.objections), list("Learned", r.learned),
+    list("Refuted", r.refuted), list("Open questions", r.open_questions), list("Directions", r.next_directions));
+}
+
+function explorationPanel(x) {
+  const list = (name, items) => items?.length > 0 && [el("h4", {}, name), el("ul", {}, items.map((t) => el("li", {}, t)))];
+  const b = x.brief;
+  return panel("What the team found in the data",
+    b ? [el("p", {}, b.summary), list("Cleaning", b.cleaning), list("Relations", b.relations), list("Features to try", b.features),
+      list("Models", b.models), list("Risks", b.risks)]
+      : el("p", { class: "muted" }, x.measured ? "The data was measured; there is no agreement yet." : "Measuring the data."),
+    x.analysts.map((a) => el("details", {}, el("summary", { "data-focus": `analyst-${a.name}` }, `${a.name}: ${a.findings.length} findings`),
+      el("ul", {}, a.findings.map((f) => el("li", {}, f.text, el("span", { class: "muted" }, ` ${f.evidence}`)))),
+      a.questions.length > 0 && el("p", { class: "muted" }, `Asked: ${a.questions.map((q) => q.why || `${q.kind} ${q.column}`).join("; ")}`))),
+    x.answers > 0 && el("p", { class: "muted" }, `${x.answers} questions measured for the team.`),
+    list("Doubts of the critic", x.doubts), list("Problems", x.problems));
+}
+
 function projectPanel({ project, from }) {
   return panel("Project", el("p", {}, el("strong", {}, project), from.length
     ? `. Started from what ${from.length} earlier investigation${from.length === 1 ? "" : "s"} learned:`
@@ -964,6 +986,9 @@ function renderDetail(d) {
   sync(side, [
     item("review", { critique: s.critique, note: s.critic_note, finished }, review),
     s.triage && item("triage", s.triage, triagePanel),
+    s.inherited?.retrospective && item("inherited", { cycle: s.cycle, cycles: s.cycles, title: "What this cycle started from", ...s.inherited }, lessonsPanel),
+    s.retrospective && item("retrospective", { cycle: s.cycle, cycles: s.cycles, title: "What the next cycle takes", retrospective: s.retrospective }, lessonsPanel),
+    s.exploration && item("exploration", s.exploration, explorationPanel),
     s.library && item("library", s.library, libraryPanel),
     s.project && item("project", { project: s.project, from: s.learned_from }, projectPanel),
     item("links", { id: s.id, finished, report: d.report, url: d.mlflow_url, run: s.mlflow_run_id }, links),

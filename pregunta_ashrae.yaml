@@ -1,0 +1,15 @@
+# Only the question and the goal: the ADSL team decides the cleaning, the features and the models.
+# rmse on log(1 + meter_reading) is the RMSLE, the metric of the Kaggle competition.
+hypothesis: Experimento de referencia con todas las opciones por defecto.
+rationale: Punto de partida para comparar las propuestas del equipo.
+job_type: tabular_regression
+parameters:
+  target: meter_reading
+  time_column: timestamp
+  target_transform: log1p
+  previous_value_known: false   # a year ahead: recent consumption is not known
+  validation_fraction: 0.25     # January-June 2017; training is 2016
+  holdout_fraction: 0.2559      # July-December 2017
+objective_metric: rmse
+acceptance_criteria:
+  - {metric: rmse, op: "<=", threshold: 1.24}   # about the fifth place of the competition

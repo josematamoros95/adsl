@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+images = ["torch>=2.5,<3", "pillow>=10"]  # CPU: --index-url https://download.pytorch.org/whl/cpu
 dev = ["pytest>=8,<10", "pytest-xdist>=3.5,<4", "ruff>=0.6,<1"]
 
 [project.scripts]
