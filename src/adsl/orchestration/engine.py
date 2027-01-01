@@ -1,15 +1,15 @@
 """The investigation state machine. State is saved after every stage.
 
-validate -> triage -> design -> approval -> execute -> evaluate -+-> critic -> report -> done
-                        ^                                        |
-                        +------------- redesign -----------------+
+validate -> triage -> eda -> design -> approval -> execute -> evaluate -+-> critic -> report -> done
+                               ^                                        |
+                               +------------- redesign -----------------+
 
 In a sweep the loop runs the user's variants instead, scored on validation data only. The best one is then
 run once more with the holdout, and only that run can be accepted.
 
-When the request asks for papers, the librarian (library.py) works between triage and design. Right before
-design, the team studies the table of a job type that has one (explore.py). Before the report, it writes what
-the next cycle should know, if there is one (cycles.py).
+When the request asks for papers, the librarian (library.py) works after triage. With a table, the
+engine measures its training rows (eda) and then the team may study them (explore.py). Before the report, it
+writes what the next cycle should know, if there is one (cycles.py).
 
 With parallel tracks (tracks.py) every pass of the loop runs several experiments at once and an expert
 review of all of them, between evaluate and the next pass, takes the place of redesign.
@@ -167,6 +167,8 @@ class Engine:
                 resolve_dataset(dataset, self.profile.data_roots)
             if request.papers and (variants or not self.profile.data_policy.llm_enabled):
                 raise ValueError("a search of papers needs an LLM and a design to guide, not fixed variants")
+            if not manual and (problem := self.explore.request_problem(request)):
+                raise ValueError(problem)
             if request.tracks:
                 self._check_tracks(request, variants)
             if variants:
@@ -241,6 +243,7 @@ class Engine:
             Stage.VALIDATE: self._validate,
             Stage.TRIAGE: self._triage,
             Stage.LIBRARY: self.library.step,
+            Stage.EDA: self.explore.eda,
             Stage.EXPLORE: self.explore.step,
             Stage.DESIGN: self._design,
             Stage.APPROVAL: self._approval,
@@ -253,9 +256,9 @@ class Engine:
         }
         try:
             while state.status is Status.RUNNING and state.stage is not Stage.DONE:
-                if state.stage is Stage.DESIGN and state.exploration is None and self.explore.wanted(state):
-                    state.stage = Stage.EXPLORE  # wherever the design comes from
-                    self.store.save(state, "the team studies the table first")
+                if state.stage is Stage.DESIGN and (before := self.explore.next_stage(state)):
+                    state.stage = before
+                    self.store.save(state, "the data is measured before anyone plans")
                 if state.stage is Stage.REPORT and state.retrospective is None and cycles.goes_on(state):
                     state.stage = Stage.RETROSPECTIVE
                     self.store.save(state, "the team writes what the next cycle should know")
@@ -595,6 +598,12 @@ class Engine:
 
     def _model_design_problems(self, state: InvestigationState, design: ExperimentDesign) -> list[str]:
         """The same checks, plus the choices that belong to the user."""
+        if design.job_type not in (names := self.job_names(state)):
+            return [f"job_type must be one of {names}"]
+        question = self.explore.question(state)
+        given = design.parameters
+        if moved := [k for k, v in question.items() if k in given and given[k] != v]:
+            return [f"the person already fixed {', '.join(moved)}: {question}"]
         if problems := self._design_problems(design):
             return problems
         job_type = self.registry.get(design.job_type)
@@ -605,20 +614,35 @@ class Engine:
         return found + self.data_problems(state, job_type, params)
 
     def _ask_design(self, state: InvestigationState) -> ExperimentDesign:
-        catalog = [self._describe(self.registry.get(name)) for name in self.registry.names]
+        question = self.explore.question(state)
+        catalog = [self._describe(self.registry.get(name)) for name in self.job_names(state)]
         sections = [
             self._request_section(state),
             Section("metadata", "triage", state.triage.model_dump()),
             Section("metadata", "available_job_types", catalog),
+            *self.question_section(state),
             *self.tracks.context(state),
         ]
 
+        def complete(answer: ExperimentDesign) -> ExperimentDesign:
+            return answer.model_copy(update={"parameters": question | answer.parameters})
+
         def problems(answer: ExperimentDesign) -> list[str]:
-            return self._model_design_problems(state, answer) + self.library.citation_problems(
+            return self._model_design_problems(state, complete(answer)) + self.library.citation_problems(
                 state, answer.papers
             )
 
-        return self._gateway.ask("design", prompts.DESIGN, sections, ExperimentDesign, problems=problems)
+        answer = self._gateway.ask("design", prompts.DESIGN, sections, ExperimentDesign, problems=problems)
+        return complete(answer)
+
+    def job_names(self, state: InvestigationState) -> list[str]:
+        """The job types that a plan may use."""
+        measured = self.explore.job_type(state)
+        return [measured.name] if measured else list(self.registry.names)
+
+    def question_section(self, state: InvestigationState) -> list[Section]:
+        fixed = self.explore.question(state)
+        return [Section("metadata", "question_fixed_by_the_person", fixed)] if fixed else []
 
     def _ask_redesign(self, state: InvestigationState) -> ExperimentDesign:
         first = state.iterations[0].design

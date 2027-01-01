@@ -22,6 +22,7 @@ SMOOTHING = 20  # rows worth of the overall mean mixed into each group's
 BINS = 10
 MANY = 50  # distinct values from which a number is cut into bins to group by it
 MAX_ONE_HOT = 30
+MIN_ROWS_PER_SPLIT = 30
 
 
 ORDER = "random order"  # stands for the time column of a table without one
@@ -31,6 +32,28 @@ def with_order(table: pd.DataFrame) -> pd.DataFrame:
     """Rows in a random order that is always the same, so that every experiment has the same split."""
     table = table.sample(frac=1, random_state=20240607).reset_index(drop=True)
     return table.assign(**{ORDER: pd.date_range("2000-01-01", periods=len(table), freq="min")})
+
+
+def time_cuts(times: pd.Series, validation: float, holdout: float) -> tuple[int, int]:
+    """First row of validation and of the holdout. Jobs and the EDA share it, so they never disagree.
+
+    Cuts fall between timestamps, so that rows of one instant never straddle two splits.
+    """
+    ends = (1 - validation - holdout, 1 - holdout)
+    first, second = (int(times.searchsorted(times.iloc[int(len(times) * c)])) for c in ends)
+    return first, second
+
+
+def earlier_periods(times: pd.Series, first: int, size: int, periods: int) -> list[slice]:
+    """Validation periods before the main one, as long as it and with at least half as much to train on."""
+    found, end = [], first
+    while len(found) < periods - 1:
+        start = int(times.searchsorted(times.iloc[max(end - size, 0)]))
+        if start < max(size // 2, 2 * MIN_ROWS_PER_SPLIT) or end - start < MIN_ROWS_PER_SPLIT:
+            break
+        found.append(slice(start, end))
+        end = start
+    return found
 
 
 def text_columns(table: pd.DataFrame) -> list[str]:
@@ -220,6 +243,7 @@ def worst_series(
     y: np.ndarray,
     error: np.ndarray,
     train: np.ndarray,
+    labels: tuple[str, str] = ("training", "validation"),
 ) -> list[dict]:
     """The series with most of the squared error after training. `error`: nan where unused."""
     squared = pd.Series(error**2).groupby(series).sum().sort_values(ascending=False)
@@ -247,8 +271,8 @@ def worst_series(
             {
                 "series": {key: names[key].get(table[key].iloc[first]) for key in keys},
                 "share_of_squared_error": round(float(squared[code] / total), 3),
-                "training": facts(rows & train),
-                "validation": facts(rows & later),
+                labels[0]: facts(rows & train),
+                labels[1]: facts(rows & later),
                 "bias": round(float(np.nanmean(error[rows & later])), 3),
             }
         )

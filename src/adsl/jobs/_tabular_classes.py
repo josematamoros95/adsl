@@ -158,8 +158,7 @@ def _parts(p: Params, table: pd.DataFrame, times) -> tuple[list[tuple[np.ndarray
         found = [(~v & ~holdout, v) for v in valid]
     else:
         rows = np.arange(len(table))
-        ends = [1 - p.validation_fraction - p.holdout_fraction, 1 - p.holdout_fraction]
-        first, second = (int(times.searchsorted(times.iloc[int(len(table) * c)])) for c in ends)
+        first, second = build.time_cuts(times, p.validation_fraction, p.holdout_fraction)
         holdout, size, found = (
             rows >= second,
             second - first,
@@ -200,7 +199,6 @@ def fit(ctx: JobContext) -> JobOutput:
     asked = {p.target, *p.named(), *(c for c in (p.time_column, p.group_column) if c)}
     if missing := sorted(asked - set(table.columns)):
         raise ValueError(f"columns not in the table: {missing}")
-    warnings = quality_warnings(table, None, p.time_column)
     table = table.dropna(subset=[c for c in (p.target, p.time_column) if c])
     times = None
     if p.time_column:
@@ -222,9 +220,14 @@ def fit(ctx: JobContext) -> JobOutput:
     raw = table[numeric].astype("float64").replace([np.inf, -np.inf], np.nan)
 
     parts, holdout = _parts(p, table, times)
+    # Later proposals read the summary: nothing in it may come from the holdout, not even a warning.
+    warnings = quality_warnings(table[parts[0][0]], None, p.time_column)
+    held_out, only_for_the_person = int(holdout.sum()), []
     y, names = classes.encode(table[p.target], ~holdout)
-    if unseen := int((y[holdout] < 0).sum()):
-        warnings.append(f"{unseen} holdout rows have a class that was never seen before; they are left out")
+    if ctx.score_holdout and (unseen := int((y[holdout] < 0).sum())):
+        only_for_the_person.append(
+            f"{unseen} holdout rows have a class that was never seen before; they are left out"
+        )
     holdout &= y >= 0
     count, found, main = len(names), [], None
     for train, valid in parts:
@@ -251,7 +254,7 @@ def fit(ctx: JobContext) -> JobOutput:
         warnings.insert(0, f"possible leakage: the model rests on {ranked[0][0]}; check it is known in time")
     diagnostics = Diagnostics(
         importance=[FeatureImportance(feature=n, importance=d) for n, d in ranked[:SHOWN]],
-        warnings=warnings[:30],
+        warnings=[*only_for_the_person, *warnings][:30],
     )
     files = {
         "metrics.json": json.dumps(metrics, indent=2),
@@ -268,7 +271,7 @@ def fit(ctx: JobContext) -> JobOutput:
         artifacts=[*files, "class_predictions.csv"],
         summary=(
             f"{p.model}, {count} classes, on {int(use.sum())} train / {int(valid.sum())} validation / "
-            f"{int(holdout.sum())} holdout rows, {x.shape[1]} features, split "
+            f"{held_out} holdout rows, {x.shape[1]} features, split "
             + ("in time order" if p.time_column else "at random")
             + (f"; training rows cleaned: {cleaned}" if cleaned else "")
             + searched

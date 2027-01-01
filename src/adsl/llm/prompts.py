@@ -49,8 +49,9 @@ PAPERS = (
 
 _EXPLORE = (
     "You are one of three researchers who study the data before anyone models it. The engine measured it:"
-    " 'table' holds those measurements, of a table or of images. When the target is a class, a relation "
-    "is how well an input tells the classes apart. Read what your colleagues found, build on it, correct "
+    " 'table' holds those measurements, of a table or of images, and measured_on says of which rows. "
+    "When the target is a class, a relation is how well an input tells the classes apart. Read what your "
+    "colleagues found, build on it, correct "
     "it if the measurements disagree and do not repeat it. Every finding needs a number from the context "
     "and a consequence for the work. When earlier_investigations is present this is a new cycle: do not "
     "find the same again; start from its focus and retrospective and explain where its best model failed."
@@ -61,8 +62,9 @@ _EXPLORE = (
 EXPLORE_QUALITY = _EXPLORE + (
     "data quality. Look for zeros and flat runs that are failures and not real behaviour, values far from "
     "their series, gaps, units or scales that differ, periods or groups that should not teach a model, and "
-    "whether each problem also exists in validation. For classes or images: repeated rows, equal inputs "
-    "with different classes, rare classes and blank images. Say what to drop from training, what to impute "
+    "whether each problem is still there in the latest rows measured. For classes or images: repeated "
+    "rows, equal inputs with different classes, rare classes and blank images. Say what to drop from "
+    "training, what to impute "
     "and what to leave alone because it is real."
 )
 
@@ -127,7 +129,11 @@ _BACKGROUND = (
     "evidence about this data, and list in papers only the ids that a proposal really relies on. When "
     "team_brief is present, start from it: every proposal says how it cleans the training rows, how it fills "
     "gaps, which set of features it uses and why the process suggests it, and a grid with the few "
-    "hyperparameters that matter most for its model. Use only column names listed in table. Compare "
+    "hyperparameters that matter most for its model. When table is present, it is the exploratory "
+    "analysis of the rows it says: use only the column names listed in it, and say in the rationale "
+    "which of its "
+    "measurements supports each choice of cleaning and features. Leave frozen inputs and possible leakage "
+    "out, or say why they are safe. Parameters in question_fixed_by_the_person cannot change. Compare "
     "different models and different sets of features, not only settings."
 )
 

@@ -377,12 +377,28 @@ def _benches(state: InvestigationState | None, language: str) -> list[dict]:
     return people
 
 
+# Of the EDA, what the page shows. An investigation made before it existed has only some.
+_PROFILE = (
+    "measured_on",
+    "rows",
+    "period",
+    "columns",
+    "warnings",
+    "frozen_inputs",
+    "outliers_in_inputs",
+    "signals_ahead_of_the_target",
+    "possible_leakage",
+    "relations_with_the_target",
+)
+
+
 def _exploration(state: InvestigationState) -> dict | None:
     found = state.exploration
     if not found:
         return None
     return found.model_dump(mode="json", exclude={"facts", "answers"}) | {
         "measured": found.facts is not None,
+        "profile": {k: v for k, v in (found.facts or {}).items() if k in _PROFILE},
         "answers": len(found.answers),
     }
 
@@ -621,6 +637,7 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
     no_output = {
         Stage.TRIAGE: state.triage is None,
         Stage.LIBRARY: not (state.library and state.library.review),
+        Stage.EDA: not (state.exploration and state.exploration.facts),
         Stage.EXPLORE: not (state.exploration and state.exploration.facts),
         Stage.DESIGN: not state.iterations,
         Stage.CRITIC: state.critique is None,
@@ -633,7 +650,7 @@ def stage_progress(state: InvestigationState, events: list[dict]) -> list[dict]:
             continue
         if stage is Stage.RETROSPECTIVE and not state.retrospective and state.stage is not stage:
             continue
-        if stage is Stage.EXPLORE and not state.exploration and state.stage is not stage:
+        if stage in (Stage.EDA, Stage.EXPLORE) and stage not in ran and state.stage is not stage:
             continue
         if index == position:
             status = "current" if unfinished else "stopped"

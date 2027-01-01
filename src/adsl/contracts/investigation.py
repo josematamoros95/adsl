@@ -32,6 +32,9 @@ class InvestigationRequest(Strict):
     mode: Mode = "exploration"
     profile: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")
     datasets: list[str] = Field(default_factory=list, max_length=20)
+    # What to predict, when no design file says it. The split is then the default one of the job.
+    target: str | None = Field(default=None, min_length=1, max_length=200)
+    time_column: str | None = Field(default=None, min_length=1, max_length=200)
     max_iterations: int = Field(default=3, ge=1, le=100)
     max_llm_calls: int = Field(default=12, ge=0, le=200)
     max_runtime_minutes: float = Field(default=60, gt=0, le=720)
@@ -73,7 +76,8 @@ class Stage(StrEnum):
     VALIDATE = "validate_request"
     TRIAGE = "triage"
     LIBRARY = "library"  # only when the request asks for papers
-    EXPLORE = "explore_data"  # only for tables
+    EDA = "eda"  # only for tables: the engine measures the training rows, without a model
+    EXPLORE = "explore_data"  # the team studies what was measured
     DESIGN = "design"
     APPROVAL = "approval_gate"
     EXECUTE = "execute_job"
@@ -175,7 +179,7 @@ class Analyst(DataFindings):
 
 
 class Exploration(Strict):
-    """What the team learned about the table before planning. Measured without the holdout."""
+    """What was measured in the data before planning, and what the team made of it. Never the holdout."""
 
     facts: dict[str, Any] | None = None
     analysts: list[Analyst] = Field(default_factory=list)

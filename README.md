@@ -194,6 +194,7 @@ it, and you can leave the design to the lab and explore several ideas at once wi
 ```powershell
 adsl run "Objective" --profile demo --max-iterations 3 --max-calls 12
 adsl run "Objective" --profile my_data --design design.yaml --dataset D:\data\table.parquet
+adsl run "Objective" --profile my_data_llm --dataset D:\data\table.parquet --target temperature --time-column time
 adsl run "Objective" --profile demo --tracks 3 --rounds 3   # parallel tracks and an expert
 adsl run "Objective" --papers                               # read published papers first
 adsl run "Objective" --project my-project                   # learn from this project and teach it
@@ -259,9 +260,9 @@ including other users signed in to the same machine.
 ## How it works
 
 ```text
-validate -> triage -> (papers) -> design -> approval -> execute -> evaluate -+-> critic -> report
-                                    ^                                        |
-                                    +------------- redesign -----------------+
+validate -> triage -> (papers) -> (eda) -> design -> approval -> execute -> evaluate -+-> critic -> report
+                                             ^                                        |
+                                             +------------- redesign -----------------+
 ```
 
 | Who | What they do | Model by default |
@@ -455,19 +456,38 @@ over gaps in time. Every run also explains its validation errors: by quarter of 
 target, how much is a constant offset, and which inputs moved since training. The expert reasons from that.
 Set `previous_value_known: false` in the design file if the target is not measured in operation: otherwise a model must beat repeating its last value. Only you can set it, never a model.
 
-### The team studies the data first
+### Exploratory analysis before the plan
 
-With a table (`tabular_regression`), nobody plans until the team has studied it:
+With a table, the `eda` stage runs before any design. The engine measures the table in its own process, with no model
+call, and the planner receives the profile: missing values, frozen signals, outliers, correlations, signals that lead
+the target, possible leakage and what changed along the training period.
+
+- **Training rows only.** It cuts the table with the same code as the job and reads nothing from validation or the
+  holdout. With `validation_periods`, the earlier validation periods are left out too. What moved in validation is
+  known later, from the error analysis of each experiment. The data warnings of a job also speak of training only.
+- **The question comes first.** The target, the time column and the split decide which rows are for training. They come
+  from the design file or from `--target` and `--time-column`, with the default split (60/20/20), and then no model can
+  change them. A table without either is refused. Without `--time-column` the split is random. A numeric target is a
+  regression, and text or true/false a classification; for numeric classes, write a design file.
+- **Never rows.** The model gets column names and statistics, and only if `data_policy` allows `metrics`. Texts are
+  never named.
+
+Without a table, or with images, there is no `eda` stage. `adsl eda` is another thing: a report for you, which also
+shows the later periods.
+
+### The team studies the data
+
+Then, unless you say `--no-explore`, the team studies what was measured:
 
 ```text
-measure -> data quality -> relations -> process -> their questions are measured -> critic -> agreement -> plan
+eda -> data quality -> relations -> process -> their questions are measured -> critic -> agreement -> plan
 ```
 
-The engine measures the training and validation periods, never the holdout. Three researchers read those measurements
+Images are measured here, on training and validation, never on the holdout. Three researchers read those measurements
 in turn, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions the
 findings and the expert writes the agreement: what to clean, which relations matter, which features and models to try.
 The planner and the expert start from it, and the page and the report show it. The model receives column names and
-statistics (levels, ranges, correlations), never rows or text values. It takes 5 model calls; `--no-explore` skips it. A
+statistics (levels, ranges, correlations), never rows or text values. It takes 5 model calls; with `--no-explore` the planner gets the EDA alone. A
 sweep of `variants` only gets the measurements.
 
 Proposals then choose from a fixed catalogue, checked before it runs:

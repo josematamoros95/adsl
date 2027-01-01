@@ -1,6 +1,10 @@
-"""The team studies the data before anyone plans: measure -> researchers -> answers -> critic -> agreement.
+"""The data is studied before anyone plans: EDA -> researchers -> answers -> critic -> agreement.
 
-The engine measures the training and validation periods. Three researchers read those measurements one after
+The EDA is a stage of its own for tables: the engine measures the training rows, with no model call, and the
+planner always receives that profile. It needs to know the target, the time column and the split first, from
+the design file or from the request, because they say which rows are for training.
+
+Then the team studies it, unless the request says no. Three researchers read those measurements one after
 another, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions
 the findings with the answers at hand, and the expert writes what the team agrees on: what to clean, which
 relations matter and which features to try. The planner, the expert and later rounds receive that agreement.
@@ -14,12 +18,20 @@ import json
 from typing import TYPE_CHECKING
 
 from adsl.contracts.experiment import ExperimentJob
-from adsl.contracts.investigation import Analyst, Exploration, InvestigationState, Stage
+from adsl.contracts.investigation import (
+    Analyst,
+    Exploration,
+    InvestigationRequest,
+    InvestigationState,
+    Stage,
+    Status,
+)
 from adsl.contracts.llm import DataBrief, DataDoubts, DataFindings
 from adsl.execution.job_types import JobType
 from adsl.execution.registry import JobRegistry
 from adsl.execution.runner import JobRunner
 from adsl.jobs.table_profile import FACTS
+from adsl.jobs.table_profile import JOB as TABLE_PROFILE
 from adsl.llm import prompts
 from adsl.llm.base import LLMError, QuotaExhausted
 from adsl.llm.gateway import Section
@@ -33,7 +45,17 @@ ANALYSTS = {
     "Relations": prompts.EXPLORE_RELATIONS,
     "Process": prompts.EXPLORE_PROCESS,
 }
+# What decides which rows are for training: nobody may change it once the EDA has looked at them.
+SPLIT_PARAMS = (
+    "target",
+    "time_column",
+    "group_column",
+    "validation_fraction",
+    "holdout_fraction",
+    "validation_periods",
+)
 ALWAYS_TOLD = (
+    "measured_on",
     "what_this_is",
     "time_column",
     "split",
@@ -41,14 +63,32 @@ ALWAYS_TOLD = (
     "several_series_told_apart_by",
     "images",
     "training_cost",
+    "target",
+    "warnings",
+    "frozen_inputs",
+    "outliers_in_inputs",
+    "signals_ahead_of_the_target",
+    "possible_leakage",
+    "inputs_that_moved_in_the_last_quarter_in_deviations",
+    "nearly_identical_inputs",
 )
+RELATIONS = "relations_with_the_target"
+RELATIONS_WITH_A_BRIEF = 10  # the agreement already tells the ones that matter
 CALLS = len(ANALYSTS) + 2  # and the critic and the expert
 CALLS_FOR_THE_REST = 4  # a plan, an expert review, the final critic and one repair
+
+
+def _task(job_type: JobType) -> str:
+    return job_type.explorer_params.get("task", "regression")
 
 
 class ExploreFlow:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
+
+    def _tabular(self) -> list[JobType]:
+        registry = self.engine.registry
+        return [t for t in map(registry.get, registry.names) if t.explorer is TABLE_PROFILE]
 
     def _studied(self, state: InvestigationState) -> JobType | None:
         """The job type whose data is studied: that of the design, or the first one that knows how."""
@@ -56,17 +96,73 @@ class ExploreFlow:
         names = [state.manual_design.job_type] if state.manual_design else registry.names
         return next((t for t in map(registry.get, names) if t.explorer), None)
 
-    def wanted(self, state: InvestigationState) -> bool:
-        return state.request.explore and bool(state.request.datasets) and self._studied(state) is not None
+    def request_problem(self, request: InvestigationRequest) -> str | None:
+        """A table needs a target before the EDA: without it nobody knows which rows are for training."""
+        registry = self.engine.registry
+        readers = [t for t in map(registry.get, registry.names) if t.requires_data]
+        if not request.datasets or request.target or not readers:
+            return None
+        if all(t.explorer is TABLE_PROFILE for t in readers):
+            return "say what to predict: --target and --time-column, or a design file with --design"
+        return None
+
+    def next_stage(self, state: InvestigationState) -> Stage | None:
+        """What has to run before the design, wherever the design comes from."""
+        studied = self._studied(state)
+        if state.exploration or not state.request.datasets or not studied:
+            return None
+        if studied.explorer is TABLE_PROFILE:
+            return Stage.EDA if state.manual_design or state.request.target else None
+        return Stage.EXPLORE if state.request.explore else None
+
+    def question(self, state: InvestigationState) -> dict:
+        """The split parameters that the request fixed. A design file fixes its own."""
+        if state.manual_design or not state.request.target:
+            return {}
+        job_type = self.job_type(state) or next(iter(self._tabular()), None)
+        if not job_type:
+            return {}
+        given = {"target": state.request.target, "time_column": state.request.time_column}
+        defaults = job_type.params_model.model_validate(given).model_dump()
+        return {k: v for k, v in defaults.items() if k in SPLIT_PARAMS}
+
+    def job_type(self, state: InvestigationState) -> JobType | None:
+        """The only one a plan may use: each kind of target has its own split."""
+        facts = state.exploration.facts if state.exploration else None
+        if state.manual_design or not state.request.target or not facts:
+            return None
+        return next((t for t in self._tabular() if _task(t) == facts["task"]), None)
+
+    def _may_send(self) -> bool:
+        policy = self.engine.profile.data_policy
+        return policy.llm_enabled and "metrics" in policy.allowed_payload
+
+    def eda(self, state: InvestigationState) -> tuple[Stage, str]:
+        """Measured by the engine, in its own process. No model takes part."""
+        found = state.exploration = Exploration()
+        found.facts = self._measure(state, "eda", [])
+        if found.facts is None:
+            message = f"the table could not be measured: {found.problems[-1]}"
+            if state.manual_design:
+                return Stage.DESIGN, message
+            return self.engine._conclude(state, Status.NEEDS_REVIEW, message, critic=False)
+        if not state.manual_design and not self.job_type(state):
+            reason = f"the profile has no job type for a {found.facts['task']} target"
+            return self.engine._conclude(state, Status.NEEDS_REVIEW, reason, critic=False)
+        team = state.request.explore and not state.variants and self._may_send()
+        message = f"{found.facts['rows']} training rows measured; validation and holdout were not read"
+        return (Stage.EXPLORE if team else Stage.DESIGN), message
 
     def step(self, state: InvestigationState) -> tuple[Stage, str]:
-        found = state.exploration = Exploration()
-        found.facts = self._measure(state, "exploration", [])
+        if state.exploration is None:  # not a table: the data is measured here
+            state.exploration = Exploration()
+            state.exploration.facts = self._measure(state, "exploration", [])
+        found = state.exploration
         if found.facts is None:
-            return Stage.DESIGN, f"the table could not be explored: {found.problems[-1]}"
-        self.engine.store.save(state, "the table was measured")
-        if state.variants or not self.engine.profile.data_policy.llm_enabled:
-            return Stage.DESIGN, "the table was measured; nobody else plans this investigation"
+            return Stage.DESIGN, f"the data could not be explored: {found.problems[-1]}"
+        self.engine.store.save(state, "the data was measured")
+        if state.variants or not self._may_send():
+            return Stage.DESIGN, "the data was measured; nobody else plans this investigation"
         if self.engine._gateway.remaining_calls() < CALLS + CALLS_FOR_THE_REST:
             found.problems.append("not enough calls for the team to study the table")
             return Stage.DESIGN, found.problems[-1]
@@ -105,7 +201,7 @@ class ExploreFlow:
         questions = list(
             {q.model_dump_json(exclude={"why"}): q for a in found.analysts for q in a.questions}.values()
         )
-        if questions and state.manual_design:
+        if questions and (state.manual_design or state.request.target):
             found.answers = self._measure(state, "exploration-answers", questions) or []
             engine.store.save(state, f"{len(found.answers)} of {len(questions)} questions were measured")
 
@@ -133,8 +229,9 @@ class ExploreFlow:
             own = engine.registry.validate_params(design.job_type, design.parameters).model_dump()
             names = {*job_type.params_model.model_fields} - {*params}
             params |= {k: v for k, v in own.items() if k in names}
-        elif found := state.exploration.facts:
-            params["time_column"] = found["time_column"]
+        elif request.target:
+            params |= self.question(state)
+            params["task"] = (state.exploration.facts or {"task": "any"})["task"]
         job = ExperimentJob(
             investigation_id=request.investigation_id,
             job_type=job_type.name,
@@ -164,11 +261,10 @@ class ExploreFlow:
             return []
         return [*(c["name"] for c in found.facts["columns"]), *found.facts["other_columns"]]
 
-    @staticmethod
-    def section(state: InvestigationState) -> list[Section]:
-        """What later proposals receive: the agreement, and the table itself in few words."""
+    def section(self, state: InvestigationState) -> list[Section]:
+        """What later proposals receive: the profile of the EDA and the agreement, if the team wrote one."""
         found = state.exploration
-        if not found or not found.facts:
+        if not found or not found.facts or not self._may_send():
             return []
         facts = found.facts
         table = {
@@ -177,9 +273,9 @@ class ExploreFlow:
             ],
             "other_columns": facts["other_columns"],
         } | {k: facts[k] for k in ALWAYS_TOLD if k in facts}
-        if not found.brief:  # nobody summarized the measurements
-            keys = ("relations_with_the_target", "target", "warnings")
-            table |= {k: facts[k] for k in keys if k in facts}
+        if RELATIONS in facts:
+            table[RELATIONS] = facts[RELATIONS][: RELATIONS_WITH_A_BRIEF if found.brief else None]
+        if not found.brief:
             return [Section("metrics", "table", table)]
         return [
             Section("metrics", "table", table),

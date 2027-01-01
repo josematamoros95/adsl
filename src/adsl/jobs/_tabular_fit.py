@@ -19,12 +19,12 @@ from sklearn.preprocessing import StandardScaler
 from adsl.contracts.result import Diagnostics, FeatureImportance
 from adsl.execution.job_types import JobContext, JobOutput
 from adsl.jobs import _tabular_features as build
+from adsl.jobs._tabular_features import MIN_ROWS_PER_SPLIT
 from adsl.jobs.data_quality import quality_warnings
 
 if TYPE_CHECKING:
     from adsl.jobs.tabular_regression import Params
 
-MIN_ROWS_PER_SPLIT = 30
 MAX_PERMUTED = 200  # features examined for importance
 SHOWN = 15
 MAX_GROUPS = 12  # models of separate_by
@@ -282,18 +282,6 @@ def _train(p: Params, seed: int, table, x: pd.DataFrame, y, series, dates, end: 
     return _Trained(x, model, use, train, cleaned, searched)
 
 
-def _earlier_periods(p: Params, times: pd.Series, first: int, size: int) -> list[slice]:
-    """Validation periods before the main one, as long as it and with at least half as much to train on."""
-    found, end = [], first
-    while len(found) < p.validation_periods - 1:
-        start = int(times.searchsorted(times.iloc[max(end - size, 0)]))
-        if start < max(size // 2, 2 * MIN_ROWS_PER_SPLIT) or end - start < MIN_ROWS_PER_SPLIT:
-            break
-        found.append(slice(start, end))
-        end = start
-    return found
-
-
 def _where_it_fails(
     p: Params, table: pd.DataFrame, y, predicted, series, main: _Trained, part: slice
 ) -> dict:
@@ -342,7 +330,7 @@ def fit(ctx: JobContext) -> JobOutput:
         raise ValueError(f"columns not in the table: {missing}")
     if unknown := build.unknown_columns(p, list(table.columns)):
         raise ValueError(f"columns not in the table: {unknown}")
-    warnings = quality_warnings(table, p.target, p.time_column)
+    given = table
     table = table.dropna(subset=[p.target, p.time_column])
     table = table.sort_values(p.time_column, kind="stable").reset_index(drop=True)
 
@@ -363,14 +351,14 @@ def fit(ctx: JobContext) -> JobOutput:
             raise ValueError(f"{p.target} has negative values: log1p does not apply")
         y = np.log1p(y)
 
-    # Cuts fall between timestamps, so that rows of one instant never straddle two splits.
     times = table[p.time_column]
-    cuts = [1 - p.validation_fraction - p.holdout_fraction, 1 - p.holdout_fraction]
-    first, second = (int(times.searchsorted(times.iloc[int(len(table) * c)])) for c in cuts)
+    first, second = build.time_cuts(times, p.validation_fraction, p.holdout_fraction)
     validation, holdout = slice(first, second), slice(second, len(table))
     sizes = [first, second - first, len(table) - second]
     if min(sizes) < MIN_ROWS_PER_SPLIT:
         raise ValueError(f"too few rows per split {sizes}; each needs {MIN_ROWS_PER_SPLIT}")
+    # The planner and the expert read these warnings, so they only speak of the training period.
+    warnings = quality_warnings(given[given[p.time_column] < times.iloc[first]], p.target, p.time_column)
     for label, part in (("validation", validation), ("holdout", holdout)):
         if np.ptp(y[part]) == 0:  # a frozen sensor: r2 and the verdict would mean nothing
             raise ValueError(f"{p.target} is constant in the {label} period")
@@ -395,7 +383,7 @@ def fit(ctx: JobContext) -> JobOutput:
     metrics |= {f"baseline_{k}": v for k, v in _scores(y[validation], baselines[best][validation]).items()}
     metrics |= {f"train_{k}": v for k, v in _scores(y[use], model.predict(x[use])).items()}
     periods = [metrics["rmse"]]
-    for period in _earlier_periods(p, times, first, sizes[1]):
+    for period in build.earlier_periods(times, first, sizes[1], p.validation_periods):
         before = trained(period.start)
         truth = y[period]
         found = _scores(truth, before.model.predict(before.x.iloc[period]))

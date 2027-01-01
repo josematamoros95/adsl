@@ -199,6 +199,12 @@ def run(
     design: Annotated[
         Path | None, typer.Option(help="YAML design for the first iteration; may list variants.")
     ] = None,
+    target: Annotated[
+        str | None, typer.Option(help="Without --design: the column to predict, needed with a table.")
+    ] = None,
+    time_column: Annotated[
+        str | None, typer.Option(help="With --target: the column with the time. Without it, a random split.")
+    ] = None,
     max_iterations: Annotated[int, typer.Option()] = 3,
     max_calls: Annotated[int | None, typer.Option(help="Model call budget; fits the iterations.")] = None,
     max_minutes: Annotated[float, typer.Option()] = 60,
@@ -214,7 +220,7 @@ def run(
         bool, typer.Option("--papers", help="Search published papers first; you approve the searches.")
     ] = False,
     explore: Annotated[
-        bool, typer.Option(help="With a table: the team studies it before planning (5 model calls).")
+        bool, typer.Option(help="With a table: the team studies the EDA before planning (5 model calls).")
     ] = True,
     cycles: Annotated[
         int,
@@ -252,6 +258,8 @@ def run(
         dataset = dataset or prior.request.datasets
         project = project or prior.request.project
         manual, earlier = _follow_up(lab, prior, profile, offline)
+        if not manual and not design and not target:
+            target, time_column = prior.request.target, prior.request.time_column
     if offline and tracks and (design or manual):
         raise _fail("offline replies cannot plan tracks for a design; drop --offline or the design")
     try:
@@ -268,6 +276,8 @@ def run(
             mode=mode,
             profile=profile or lab.settings.default_profile,
             datasets=dataset or [],
+            target=target,
+            time_column=time_column,
             max_iterations=max_iterations,
             max_llm_calls=max_calls
             if max_calls is not None
@@ -290,6 +300,10 @@ def run(
             consult=consult,
             follows=prior.request.investigation_id if follow else None,
         )
+        if (target or time_column) and manual:
+            raise ValueError("the design already says the target and the time column")
+        if time_column and not target:
+            raise ValueError("--time-column needs --target")
         if autonomous and cycles < 2:
             raise ValueError("--autonomous needs --cycles")
         if review and not tracks:

@@ -254,9 +254,11 @@ def _explored(state: InvestigationState, say: Say) -> list[str]:
         return []
     title = say("## Lo que el equipo halló en los datos", "## What the team found in the data")
     brief = found.brief
+    measured = _measured(found.facts or {}, say)
     if not brief:
         why = found.problems[-1] if found.problems else say("solo se midió la tabla", "only measured")
-        return [title, f"{say('Sin acuerdo del equipo', 'No agreement of the team')}: {_cell(why)}."]
+        nobody = f"{say('Sin acuerdo del equipo', 'No agreement of the team')}: {_cell(why)}."
+        return [title, *measured, nobody]
     groups = [
         (say("Limpieza", "Cleaning"), brief.cleaning),
         (say("Relación", "Relation"), brief.relations),
@@ -270,7 +272,29 @@ def _explored(state: InvestigationState, say: Say) -> list[str]:
         f"{sum(len(a.findings) for a in found.analysts)} findings of {len(found.analysts)} researchers, "
         f"{len(found.answers)} measurements asked for and {len(found.doubts)} doubts of the critic.",
     )
-    return [title, _cell(brief.summary), _bullets(lines), team]
+    return [title, *measured, _cell(brief.summary), _bullets(lines), team]
+
+
+def _measured(facts: dict, say: Say) -> list[str]:
+    """The findings of the EDA. Investigations made before it have none of these."""
+    groups = {
+        "possible_leakage": say("Posible fuga", "Possible leakage"),
+        "frozen_inputs": say("Señales congeladas", "Frozen signals"),
+        "outliers_in_inputs": say("Con valores extremos", "With outliers"),
+        "signals_ahead_of_the_target": say("Señales adelantadas", "Signals ahead of the target"),
+    }
+    if not groups.keys() & facts.keys():
+        return []
+    lines = [
+        f"**{name}:** {', '.join(item['column'] for item in facts[key][:8])}"
+        for key, name in groups.items()
+        if facts.get(key)
+    ]
+    rows = say(
+        f"Análisis exploratorio de {facts['rows']} filas de entrenamiento, sin llamar al modelo.",
+        f"Exploratory analysis of {facts['rows']} training rows, with no model call.",
+    )
+    return [rows, _bullets(lines)] if lines else [rows]
 
 
 def _learned(state: InvestigationState, say: Say) -> list[str]:

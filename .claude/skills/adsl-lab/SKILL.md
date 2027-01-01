@@ -14,7 +14,8 @@ Answer in the user's language, briefly. Run `adsl` from the ADSL home.
    the values they gave. If there is none, help them add it to `config/connections.yaml`, or use files they already
    have in the profile's data folder. A new folder needs `adsl new-profile <name> --data <folder>`.
 3. **Check.** `adsl check-data` and `adsl eda` make no model call. Read their warnings before going on.
-4. **Design.** Write a design file (see "Design file" in the README) and show it.
+4. **Design.** Write a design file (see "Design file" in the README) and show it. To let the lab design it, use
+   `--target` and `--time-column` instead: a table needs one or the other, because its EDA reads training rows only.
 5. **Approval.** Say which profile is used, whether it sends column names and metrics to a model
    (`data_policy.llm_enabled`), and the limits on calls and minutes. Start only after the user agrees. Never run
    `adsl approve` for them on something they have not seen. With `--tracks`, the planning call happens before approval.

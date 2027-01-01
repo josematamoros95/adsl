@@ -19,6 +19,7 @@ from adsl.eda import (
     Lead,
     Point,
 )
+from adsl.jobs._tabular_features import time_cuts
 from adsl.jobs.data_quality import quality_warnings
 
 
@@ -150,7 +151,8 @@ def analyze(table: pd.DataFrame, target: str, time_column: str, created: datetim
     table = table[[time_column, *numeric]].astype({c: "float64" for c in numeric})
     table[numeric] = table[numeric].replace([np.inf, -np.inf], np.nan)
     times = table[time_column]
-    cuts = [int(len(table) * s) for s in SPLITS]
+    known = times[table[target].notna()]  # the job only splits the rows that have a target
+    cuts = [int(times.searchsorted(known.iloc[c])) for c in time_cuts(known.reset_index(drop=True), *SPLITS)]
     steps = times.drop_duplicates().diff().dt.total_seconds().dropna()
     step = float(steps.median())
     features = [c for c in numeric if c != target]

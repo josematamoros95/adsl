@@ -16,7 +16,7 @@ from adsl.contracts.base import Strict
 from adsl.redaction import inert
 from adsl.reporting.language import speaker, translate
 
-SPLITS = (0.6, 0.8)  # end of train, end of validation, as fractions of the rows
+SPLITS = (0.2, 0.2)  # shares of validation and of the holdout
 MAX_LAG = 24
 SERIES_POINTS = 300
 TOP = 15

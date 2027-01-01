@@ -1,4 +1,4 @@
-"""The measurements behind table_profile."""
+"""The measurements behind table_profile: training rows only, cut exactly where the job cuts."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pandas as pd
 
 from adsl.contracts.llm import DataQuestion
 from adsl.execution.job_types import JobContext, JobOutput
+from adsl.jobs import _eda_findings as eda
 from adsl.jobs import _tabular_features as build
 from adsl.jobs.data_quality import quality_warnings
 from adsl.jobs.table_profile import FACTS, Params
@@ -20,6 +21,13 @@ FEW = 30  # distinct values up to which a column makes groups
 MAX_KEYS = 3
 MAX_GROUPS = 8  # of an answer
 RUN = 24  # rows with the same value that count as a flat run
+LATE = 0.25  # of the training period, its end: what changes inside training is told by comparing it
+PARTS = ("first_three_quarters_of_training", "last_quarter_of_training")
+MEASURED_ON = "training rows only; validation and holdout were not looked at"
+
+
+def early_rows(rows: int) -> np.ndarray:
+    return np.arange(rows) < int(rows * (1 - LATE))
 
 
 def _round(value) -> float | None:
@@ -75,7 +83,7 @@ def _correlation(a: pd.Series, b: pd.Series) -> float | None:
         return _round(a.corr(b))
 
 
-def _target_facts(name: str, raw: pd.Series, series: np.ndarray, train: np.ndarray) -> dict:
+def _target_facts(name: str, raw: pd.Series, series: np.ndarray, early: np.ndarray) -> dict:
     values = raw.to_numpy("float64")
     length = build.flat_runs(values, series)
     quantiles = raw.quantile([0, 0.01, 0.25, 0.5, 0.75, 0.99, 1])
@@ -87,8 +95,9 @@ def _target_facts(name: str, raw: pd.Series, series: np.ndarray, train: np.ndarr
     }
     if (raw >= 0).all():
         found["skewness_of_log1p"] = _round(np.log1p(raw).skew())
-    far = build.robust_distance(values, series, train) > 10
-    for label, part in (("training", train), ("validation", ~train)):
+    everything = np.ones(len(raw), dtype=bool)
+    far = build.robust_distance(values, series, everything) > 10
+    for label, part in (("training", everything), *zip(PARTS, (early, ~early), strict=True)):
         found[label] = {
             "mean": _round(raw[part].mean()),
             "std": _round(raw[part].std()),
@@ -168,7 +177,7 @@ def group_codes(name: str, table: pd.DataFrame, dates: dict) -> tuple[np.ndarray
     return pd.Index(levels).get_indexer(column), names
 
 
-def _answer(q: DataQuestion, table, dates, y: pd.Series, raw, series, several, train) -> dict:
+def _answer(q: DataQuestion, table, dates, y: pd.Series, raw, series, several, early) -> dict:
     """One measurement. Text levels are never named: only their size and what the target does in them."""
 
     def codes(name: str) -> tuple[np.ndarray, list[str]]:
@@ -219,7 +228,7 @@ def _answer(q: DataQuestion, table, dates, y: pd.Series, raw, series, several, t
         return found
     if q.kind == "missing":
         empty = table[q.column].isna()
-        found = {"training": _round(empty[train].mean()), "validation": _round(empty[~train].mean())}
+        found = dict(zip(PARTS, (_round(empty[early].mean()), _round(empty[~early].mean())), strict=True))
         if q.by:
             groups, names = codes(q.by)
             found |= {
@@ -237,54 +246,64 @@ def _answer(q: DataQuestion, table, dates, y: pd.Series, raw, series, several, t
     }
 
 
-def _unusual_series(table: pd.DataFrame, key: list[str], y: pd.Series, series: np.ndarray, train) -> dict:
-    """How much a series' own past level leaves unexplained, and whether few series are to blame."""
-    level = y.where(pd.Series(train, index=y.index)).groupby(series).transform("mean")
-    error = ((y - level) ** 2)[~train].dropna()
+def _unusual_series(table: pd.DataFrame, key: list[str], y: pd.Series, series: np.ndarray, early) -> dict:
+    """What a series' own past level leaves unexplained at the end of training, and if few series cause it."""
+    level = y.where(pd.Series(early, index=y.index)).groupby(series).transform("mean")
+    error = ((y - level) ** 2)[~early].dropna()
     per = error.groupby(series[error.index]).sum().sort_values(ascending=False)
     if per.empty or not per.sum():
         return {}
     worst = max(1, len(per) // 20)
     return {
         "series": len(per),
-        "rmse_of_predicting_the_training_mean_of_each_series": _round(error.mean() ** 0.5),
+        "rmse_in_the_last_quarter_of_predicting_the_earlier_mean_of_each_series": _round(error.mean() ** 0.5),
         "share_of_that_error_from_the_worst_5_percent": _round(per.head(worst).sum() / per.sum()),
         "worst_series": build.worst_series(
-            table, key, series, y.to_numpy(), (level - y).where(~train).to_numpy(), train
+            table, key, series, y.to_numpy(), (level - y).where(~early).to_numpy(), early, PARTS
         ),
-        "series_only_seen_after_training": int(pd.Series(series[~train]).nunique() - len(per)),
+        "series_only_seen_in_the_last_quarter": int(pd.Series(series[~early]).nunique() - len(per)),
     }
+
+
+def _undated(table: pd.DataFrame, time: str | None) -> list[str]:
+    """Without a time column the split is random, which is optimistic for rows that have an order."""
+    dates = _time_column(table) if time is None else None
+    if not dates:
+        return []
+    return [f"{dates} holds dates, but it was not given as the time column: the split is random"]
 
 
 def measure(ctx: JobContext) -> JobOutput:
     p: Params = ctx.params
     table = pd.concat([pd.read_parquet(path) for path in ctx.datasets], ignore_index=True)
-    if p.task == "classification":
+    if missing := [c for c in (p.target, p.time_column) if c and c not in table.columns]:
+        raise ValueError(f"columns not in the table: {missing}")
+    classes = not pd.api.types.is_numeric_dtype(table[p.target]) or table[p.target].dtype == bool
+    if p.task == "classification" or (p.task == "any" and classes):
         from adsl.jobs._class_profile import measure_table
 
-        return measure_table(ctx, table)
-    time = p.time_column or (None if p.target else _time_column(table))
+        return measure_table(ctx, table, _undated(table, p.time_column))
+    time, undated = p.time_column, _undated(table, p.time_column)
     dated = time is not None
     if not dated:
         table, time = build.with_order(table), build.ORDER
-    for name in filter(None, (p.target, time)):
-        if name not in table.columns:
-            raise ValueError(f"columns not in the table: {[name]}")
-    if p.target:
-        empty_target = table[p.target].isna().mean()
-        table = table.dropna(subset=[p.target])
-    table = table.dropna(subset=[time]).sort_values(time, kind="stable").reset_index(drop=True)
+    given = table
+    table = table.dropna(subset=[p.target, time]).sort_values(time, kind="stable").reset_index(drop=True)
     if len(table) < 100:
         raise ValueError("at least 100 rows are needed")
 
-    # The same cuts as tabular_regression. Nothing below ever sees the holdout.
-    times, rows = table[time], len(table)
-    first = int(times.searchsorted(times.iloc[int(rows * (1 - p.validation_fraction - p.holdout_fraction))]))
-    second = int(times.searchsorted(times.iloc[int(rows * (1 - p.holdout_fraction))]))
-    table = table.iloc[:second]
+    # The same cuts as the job. Nothing below ever sees validation, of any period, or the holdout.
+    times = table[time]
+    first, second = build.time_cuts(times, p.validation_fraction, p.holdout_fraction)
+    periods = build.earlier_periods(times, first, second - first, p.validation_periods)
+    rows = periods[-1].start if periods else first
+    if rows < build.MIN_ROWS_PER_SPLIT:
+        raise ValueError(f"only {rows} training rows; {build.MIN_ROWS_PER_SPLIT} are needed")
+    empty_target = given.loc[given[time] < times.iloc[rows], p.target].isna().mean()
+    table = table.iloc[:rows]
     table = table[[c for c in table.columns if c in (p.target, time) or not build.matches(c, p.exclude)]]
     times = table[time]
-    train = np.arange(len(table)) < first
+    early = early_rows(rows)
 
     numeric = [
         c for c in table.select_dtypes(include=["number", "bool"]).columns if c not in (time, p.target)
@@ -296,13 +315,13 @@ def measure(ctx: JobContext) -> JobOutput:
     series, several = build.series_codes(table, key), bool(key)
     dates = build.calendar(times, build.CALENDAR)
 
-    raw = table[p.target].astype("float64") if p.target else None
-    y = np.log1p(raw) if raw is not None and p.target_transform == "log1p" else raw
+    raw = table[p.target].astype("float64")
+    y = np.log1p(raw) if p.target_transform == "log1p" else raw
     if p.questions:
         facts: dict | list = [
             {
                 "question": q.model_dump(exclude_none=True),
-                "answer": _answer(q, table, dates, y, raw, series, several, train),
+                "answer": _answer(q, table, dates, y, raw, series, several, early),
             }
             for q in p.questions
         ]
@@ -310,17 +329,19 @@ def measure(ctx: JobContext) -> JobOutput:
 
     steps = times.drop_duplicates().diff().dt.total_seconds().dropna()
     facts = {
-        "measured_on": "training and validation periods; the holdout was not looked at",
+        "measured_on": MEASURED_ON,
+        "task": "regression",
         "rows": rows,
         "period": dated and [f"{times.iloc[0]:%Y-%m-%d %H:%M}", f"{times.iloc[-1]:%Y-%m-%d %H:%M}"],
-        "validation_starts": dated and f"{times.iloc[first]:%Y-%m-%d %H:%M}",
         "seconds_between_instants": _round(steps.median()) if dated and len(steps) else None,
         "time_column": time if dated else None,
         "several_series_told_apart_by": key,
         "columns": _columns(table, numeric, text),
         "other_columns": [*text, *numeric][MAX_COLUMNS:],
-        "warnings": quality_warnings(table, p.target, time if dated else None),
-        "inputs_that_moved_in_validation_in_deviations": _moved(x, train),
+        "warnings": undated + quality_warnings(table, p.target, time if dated else None),
+        "inputs_that_moved_in_the_last_quarter_in_deviations": _moved(x, early),
+        "frozen_inputs": eda.frozen(x, times, series, several) if dated else [],
+        "outliers_in_inputs": eda.outliers(x, series),
         "nearly_identical_inputs": _twins(x),
     }
     if several:
@@ -331,28 +352,31 @@ def measure(ctx: JobContext) -> JobOutput:
             "median": int(present.median()),
             "max": int(present.max()),
         }
-    if y is not None:
-        few = [c for c in [*numeric, *text] if 1 < table[c].nunique() <= FEW]
-        parts = {
-            **{c: table[c] for c in few},
-            **{n: dates[f"calendar {n}"] for n in build.CALENDAR[:4] if dated},
-        }
-        inside = y - y.groupby(series).transform("mean")
-        levels = [
-            {"group": n, "explains": _explained(y, pd.factorize(v)[0])}
-            | ({"explains_inside_series": _explained(inside, pd.factorize(v)[0])} if several else {})
-            for n, v in parts.items()
-        ]
-        if several:
-            levels.append({"group": "each series", "explains": _explained(y, series)})
-        facts |= {
-            "target": _target_facts(p.target, raw, series, train) | {"missing": _round(empty_target)},
-            "scale_of_the_relations": "log(1 + target)" if p.target_transform == "log1p" else "target",
-            "share_of_target_variance": sorted(levels, key=lambda v: -(v["explains"] or 0))[:20],
-            "relations_with_the_target": _relations(x, y, series, table[few], several),
-        }
-        if several:
-            facts["usual_level_of_each_series"] = _unusual_series(table, key, y, series, train)
+    few = [c for c in [*numeric, *text] if 1 < table[c].nunique() <= FEW]
+    parts = {
+        **{c: table[c] for c in few},
+        **{n: dates[f"calendar {n}"] for n in build.CALENDAR[:4] if dated},
+    }
+    inside = y - y.groupby(series).transform("mean")
+    levels = [
+        {"group": n, "explains": _explained(y, pd.factorize(v)[0])}
+        | ({"explains_inside_series": _explained(inside, pd.factorize(v)[0])} if several else {})
+        for n, v in parts.items()
+    ]
+    if several:
+        levels.append({"group": "each series", "explains": _explained(y, series)})
+    facts |= {
+        "target": _target_facts(p.target, raw, series, early) | {"missing": _round(empty_target)},
+        "scale_of_the_relations": "log(1 + target)" if p.target_transform == "log1p" else "target",
+        "share_of_target_variance": sorted(levels, key=lambda v: -(v["explains"] or 0))[:20],
+        "relations_with_the_target": _relations(x, y, series, table[few], several),
+    }
+    if several:
+        facts["usual_level_of_each_series"] = _unusual_series(table, key, y, series, early)
+    related = facts["relations_with_the_target"]
+    strength = {r["column"]: max(abs(r["overall"] or 0), abs(r.get("inside_series") or 0)) for r in related}
+    facts["signals_ahead_of_the_target"] = eda.ahead(x, y, times, series, several) if dated else []
+    facts["possible_leakage"] = eda.leakage(p.target, [*numeric, *text], strength)
     return _save(ctx, facts, rows, f"{len(numeric) + len(text)} columns measured")
 
 

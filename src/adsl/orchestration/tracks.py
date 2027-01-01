@@ -32,7 +32,6 @@ from adsl.execution.job_types import JobType
 from adsl.llm import prompts
 from adsl.llm.base import LLMError
 from adsl.llm.gateway import Section
-from adsl.orchestration.explore import ExploreFlow
 from adsl.orchestration.library import LibraryFlow
 
 if TYPE_CHECKING:
@@ -228,14 +227,16 @@ class TrackFlow:
 
     def _plan_openly(self, state: InvestigationState) -> list[tuple[str, ExperimentDesign]]:
         engine = self.engine
-        names = engine.registry.names
+        question, names = engine.explore.question(state), engine.job_names(state)
 
         def designs(answer: Plan) -> list[tuple[str, ExperimentDesign]]:
             shared = answer.model_dump(include={"job_type", "objective_metric", "acceptance_criteria"})
-            return [
-                (s.track, ExperimentDesign.model_validate(shared | s.model_dump(exclude={"track"})))
-                for s in answer.tracks
-            ]
+            found = []
+            for step in answer.tracks:
+                own = step.model_dump(exclude={"track"})
+                own["parameters"] = question | own["parameters"]
+                found.append((step.track, ExperimentDesign.model_validate(shared | own)))
+            return found
 
         def problems(answer: Plan) -> list[str]:
             if answer.job_type not in names:
@@ -244,13 +245,15 @@ class TrackFlow:
             found = [p for _, design in designs(answer) for p in engine._model_design_problems(state, design)]
             if found:
                 return list(dict.fromkeys(found))
-            first = engine.registry.validate_params(answer.job_type, answer.tracks[0].parameters)
+            first = engine.registry.validate_params(answer.job_type, question | answer.tracks[0].parameters)
             fixed = self._fixed_of(job_type, first.model_dump())
             for step in answer.tracks:
-                params = engine.registry.validate_params(answer.job_type, step.parameters)
+                params = engine.registry.validate_params(answer.job_type, question | step.parameters)
                 if self._fixed_of(job_type, params.model_dump()) != fixed:
                     found.append(f"track {step.track!r} changes a fixed parameter: {', '.join(fixed)}")
-            return found + self._step_problems(state, answer.tracks, state.request.tracks, job_type, {}, [])
+            return found + self._step_problems(
+                state, answer.tracks, state.request.tracks, job_type, question, []
+            )
 
         catalog = [
             engine._describe(job_type) | {"fixed_parameters": self._fixed_names(job_type)}
@@ -263,6 +266,7 @@ class TrackFlow:
                 "plan_for",
                 {"number_of_tracks": state.request.tracks, "available_job_types": catalog},
             ),
+            *engine.question_section(state),
             *([Section("metadata", "triage", state.triage.model_dump())] if state.triage else []),
             *self.context(state),
         ]
@@ -360,8 +364,7 @@ class TrackFlow:
 
     # Context ---------------------------------------------------------------
 
-    @staticmethod
-    def context(state: InvestigationState, brief: bool = True) -> list[Section]:
+    def context(self, state: InvestigationState, brief: bool = True) -> list[Section]:
         """What the person said, what earlier investigations found and what papers say, if anything."""
         found = []
         if state.notes:
@@ -376,7 +379,7 @@ class TrackFlow:
                     data,
                 )
             )
-        return found + LibraryFlow.section(state) + (ExploreFlow.section(state) if brief else [])
+        return found + LibraryFlow.section(state) + (self.engine.explore.section(state) if brief else [])
 
     @staticmethod
     def reviews_section(state: InvestigationState) -> Section:
