@@ -351,6 +351,8 @@ def measure(ctx: JobContext) -> JobOutput:
         "outliers_in_inputs": eda.outliers(x, series),
         "nearly_identical_inputs": _twins(x),
     }
+    if p.split == "weeks":  # the hidden weeks are not gaps of the data
+        facts["warnings"] = [w for w in facts["warnings"] if "gaps in time" not in w]
     if several:
         facts["warnings"] = [w for w in facts["warnings"] if "repeat a timestamp" not in w]
         present = pd.Series(series).value_counts()

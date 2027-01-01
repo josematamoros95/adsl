@@ -192,7 +192,7 @@ def test_the_eda_never_uses_the_hidden_weeks(table, tmp_path, which):
     clean = measure(table, "clean")
     assert measure(spoiled(table, parts[which]), "hidden") == clean
     assert measure(spoiled(table, parts[0][:50]), "seen") != clean  # the comparison can fail
-    assert b"SECRET" not in clean
+    assert b"SECRET" not in clean and b"gaps in time" not in clean
 
 
 def test_nothing_but_the_holdout_metrics_depends_on_the_holdout(table, tmp_path):
@@ -213,6 +213,8 @@ def test_nothing_but_the_holdout_metrics_depends_on_the_holdout(table, tmp_path)
         return done.metrics, done.summary, (tmp_path / name / "errors.json").read_text()
 
     parts = weeks_of(table)
+    for false_alarm in ("gaps in time", "rests on history"):
+        assert false_alarm not in outcome(table, false_alarm[:4])[1]
     assert outcome(table, "a") == outcome(spoiled(table, parts[2]), "b")
     assert outcome(table, "c")[0] != outcome(spoiled(table, parts[0][:50]), "d")[0]
 

@@ -169,7 +169,8 @@ def _leakage_warnings(
             f"possible leakage: {name} alone follows the target (correlation {together[name]:.3f})"
         )
     total = sum(max(drop, 0) for _, drop in ranked)
-    if ranked and ranked[0][1] > 0.2 and ranked[0][1] > 0.5 * total:
+    ours = ranked and ranked[0][0].startswith("history ")  # learned from training rows only
+    if ranked and not ours and ranked[0][1] > 0.2 and ranked[0][1] > 0.5 * total:
         warnings.append(
             f"possible leakage: the model rests on {ranked[0][0]}; check it is known before the target"
         )
