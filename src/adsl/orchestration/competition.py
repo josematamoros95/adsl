@@ -184,6 +184,7 @@ class CompetitionFlow:
         """A failure here is told in the report and does not change the verdict."""
         work, chosen = state.competition, self.best(state)
         work.attempted, work.iteration = True, chosen.number
+        self.engine.store.save(state, None)
         root = self._root(state)
         parts, found = work.prepared["parts"], []
         for number in range(parts):

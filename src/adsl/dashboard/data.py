@@ -372,7 +372,7 @@ def _benches(state: InvestigationState | None, language: str) -> list[dict]:
     say = speaker(language)
     people = []
     studying = dict(enumerate(_analysts(state)))
-    hands = _competition_work(state)
+    hands = _own_work(state, say)
     winner = hands and next((n for n, i in enumerate(taken) if i and i.track == hands["track"]), 0)
     for number, iteration in enumerate(taken):
         facts = _scientist(state, iteration) if iteration else studying.get(number) or _idle("scientist")
@@ -401,17 +401,27 @@ def _competition(state: InvestigationState) -> dict | None:
     }
 
 
-def _competition_work(state: InvestigationState | None) -> dict | None:
-    """Who reads and joins the tables, and who predicts the test rows with the best experiment."""
-    if not state or state.status is not Status.RUNNING or not state.competition:
+def _own_work(state: InvestigationState | None, say) -> dict | None:
+    """Who does the jobs that are not experiments: measuring, joining tables, predicting the test rows."""
+    if not state or state.status is not Status.RUNNING:
         return None
-    work = state.competition
-    if state.stage is Stage.PREPARE:
-        track, says = None, "joining the tables" if work.plan else "reading the files"
-    elif state.stage is Stage.SUBMISSION and work.prepared:
+    work, track = state.competition, None
+    if state.stage is Stage.EDA:
+        says = say("midiendo las filas de entrenamiento", "measuring the training rows")
+    elif state.stage is Stage.PREPARE:
+        joining = work and work.plan
+        says = (
+            say("uniendo las tablas", "joining the tables")
+            if joining
+            else say("leyendo los archivos", "reading the files")
+        )
+    elif state.stage is Stage.SUBMISSION and work and work.prepared:
         parts = work.prepared["parts"]
         track = next((i.track for i in state.iterations if i.number == work.iteration), None)
-        says = f"predicting the test rows: {work.parts_done} of {parts} parts"
+        says = say(
+            f"prediciendo las filas de test: {work.parts_done} de {parts} partes",
+            f"predicting the test rows: {work.parts_done} of {parts} parts",
+        )
     else:
         return None
     return {

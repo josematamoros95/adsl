@@ -388,15 +388,21 @@ def test_the_team_is_seen_joining_and_predicting(compete, monkeypatch):
 
         def spy(state, message):
             save(state, message)
-            if state.stage in (Stage.PREPARE, Stage.SUBMISSION) and state.competition:
+            if state.stage in (Stage.PREPARE, Stage.EDA, Stage.SUBMISSION):
                 people = data.live(compete.lab)["people"]
-                seen[state.stage] = [p["says"] for p in people if p["doing"] == "working"]
+                seen.setdefault(state.stage, []).append(
+                    [p["says"] for p in people if p["doing"] == "working"]
+                )
 
         monkeypatch.setattr(engine.store, "save", spy)
 
     compete(engine=watch)
-    assert seen[Stage.PREPARE] == ["joining the tables"]
-    assert seen[Stage.SUBMISSION] == ["predicting the test rows: 2 of 2 parts"]
+    assert seen[Stage.PREPARE][0] == ["leyendo los archivos"]
+    assert seen[Stage.PREPARE][-1] == ["uniendo las tablas"]
+    assert seen[Stage.EDA][0] == ["midiendo las filas de entrenamiento"]
+    assert [s[0] for s in seen[Stage.SUBMISSION]][-3:] == [
+        f"prediciendo las filas de test: {n} de 2 partes" for n in range(3)
+    ]
 
 
 def test_what_a_competition_does_not_take(compete, made):
