@@ -16,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 from adsl.contracts.result import Diagnostics, FeatureImportance
 from adsl.execution.job_types import JobContext, JobOutput
 from adsl.jobs import _classes as classes
+from adsl.jobs import _grid
 from adsl.jobs import _tabular_features as build
 from adsl.jobs._tabular_fit import FOREST_ROWS, GRID_ROWS, INNER_SHARE, SHOWN
 from adsl.jobs.data_quality import quality_warnings
@@ -51,7 +52,9 @@ def _model(p: Params, seed: int, rows: int, categorical: list[bool]):
             LogisticRegression(**strength, class_weight=weight, max_iter=500),
         )
     return HistGradientBoostingClassifier(
-        max_iter=p.n_estimators,
+        max_iter=_grid.trees(p.n_estimators, rows),
+        max_leaf_nodes=p.max_leaf_nodes,
+        max_features=p.max_features or 1.0,
         max_depth=p.max_depth,
         learning_rate=p.learning_rate,
         min_samples_leaf=p.min_samples_leaf or 20,
@@ -71,8 +74,7 @@ def _chances(model, x: pd.DataFrame, count: int) -> np.ndarray:
 
 
 def _search(p: Params, x, y, use, seed, categorical, count, ordered) -> tuple[Params, str]:
-    options = p.combinations()
-    if not options:
+    if not p.combinations():
         return p, ""
     rows, rng = np.flatnonzero(use), np.random.default_rng(seed)
     if not ordered:
@@ -84,18 +86,13 @@ def _search(p: Params, x, y, use, seed, categorical, count, ordered) -> tuple[Pa
     fitted, judged = (
         np.sort(rng.choice(r, GRID_ROWS, replace=False)) if len(r) > GRID_ROWS else np.sort(r) for r in parts
     )
-    tried = []
-    for values in options:
-        candidate = Params.model_validate(p.model_dump(exclude={"grid"}) | values)
+
+    def fit(candidate: Params) -> float:
         model = _model(candidate, seed, len(fitted), categorical).fit(x.iloc[fitted], y[fitted])
-        loss = classes.scores(y[judged], _chances(model, x.iloc[judged], count))["log_loss"]
-        tried.append((loss, len(tried), candidate, values))
-    tried.sort(key=lambda t: t[:2])
-    best, worst = tried[0], tried[-1]
-    return best[2], (
-        f"; grid search of {len(tried)} inside training: best {json.dumps(best[3])} log loss {best[0]:.4g}, "
-        f"worst {json.dumps(worst[3])} log loss {worst[0]:.4g}"
-    )
+        return classes.scores(y[judged], _chances(model, x.iloc[judged], count))["log_loss"]
+
+    where = "the end" if ordered else "a random part"
+    return _grid.search(p, len(fitted), len(rows), fit, where, "log loss", copies=count if count > 2 else 1)
 
 
 def _clean(p: Params, x: pd.DataFrame, table: pd.DataFrame, y: np.ndarray, train: np.ndarray):

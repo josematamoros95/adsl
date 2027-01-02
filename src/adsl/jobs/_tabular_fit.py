@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 from adsl.contracts.result import Diagnostics, FeatureImportance
 from adsl.execution.job_types import JobContext, JobOutput
+from adsl.jobs import _grid
 from adsl.jobs import _tabular_features as build
 from adsl.jobs._tabular_features import MIN_ROWS_PER_SPLIT
 from adsl.jobs.data_quality import quality_warnings
@@ -64,7 +65,9 @@ def _model(p: Params, seed: int, rows: int, categorical: list[bool] | None = Non
     if p.model == "ridge":
         return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=p.ridge_alpha))
     return HistGradientBoostingRegressor(
-        max_iter=p.n_estimators,
+        max_iter=_grid.trees(p.n_estimators, rows),
+        max_leaf_nodes=p.max_leaf_nodes,
+        max_features=p.max_features,
         max_depth=p.max_depth,
         learning_rate=p.learning_rate,
         min_samples_leaf=p.min_samples_leaf or 20,
@@ -107,8 +110,7 @@ def _fitted(p: Params, seed: int, x: pd.DataFrame, y: np.ndarray, rows, categori
 
 def _search(p: Params, x: pd.DataFrame, y: np.ndarray, use, seed: int, categorical, groups, weeks=None):
     """Grid search inside training, on its end or on some of its weeks: validation only compares tracks."""
-    options = p.combinations()
-    if not options:
+    if not p.combinations():
         return p, ""
     rows = np.flatnonzero(use)
     cut = int(len(rows) * (1 - INNER_SHARE))
@@ -122,20 +124,13 @@ def _search(p: Params, x: pd.DataFrame, y: np.ndarray, use, seed: int, categoric
     fitted, judged = (
         np.sort(rng.choice(r, GRID_ROWS, replace=False)) if len(r) > GRID_ROWS else r for r in parts
     )
-    fields = p.model_dump(exclude={"grid"})
-    tried = []
-    for values in options:
-        candidate = type(p).model_validate(fields | values)
+
+    def fit(candidate: Params) -> float:
         model = _fitted(candidate, seed, x, y, fitted, categorical, groups)
-        error = float(root_mean_squared_error(y[judged], model.predict(x.iloc[judged])))
-        tried.append((error, len(tried), candidate, values))
-    tried.sort(key=lambda t: t[:2])
-    best, worst = tried[0], tried[-1]
+        return float(root_mean_squared_error(y[judged], model.predict(x.iloc[judged])))
+
     where = "the end" if weeks is None else "some weeks"
-    return best[2], (
-        f"; grid search of {len(tried)} on {where} of training: best {json.dumps(best[3])} "
-        f"rmse {best[0]:.4g}, worst {json.dumps(worst[3])} rmse {worst[0]:.4g}"
-    )
+    return _grid.search(p, len(fitted), len(rows), fit, where, "rmse", copies=1 if groups is None else 2)
 
 
 def _importance(
@@ -198,6 +193,7 @@ def _error_analysis(
     known = x[train]
     spread = known.std()
     moved = ((x.iloc[part].mean() - known.mean()) / spread.where(spread > 0)).dropna()
+    moved = moved.drop(f"calendar {build.ELAPSED}", errors="ignore")  # time always moves
     top = moved[moved.abs().sort_values(ascending=False).index][:5]
     top = top[top.abs() >= 1]
     if len(top):
@@ -386,7 +382,7 @@ def fit(ctx: JobContext) -> JobOutput:
         if np.ptp(y[part]) == 0:  # a frozen sensor: r2 and the verdict would mean nothing
             raise ValueError(f"{p.target} is constant in the {label} period")
     series = build.series_codes(table, p.series)
-    dates = build.calendar(times, build.CALENDAR) if p.calendar or p.history else {}
+    dates = build.calendar(times, build.DATE_PARTS) if p.calendar or p.history else {}
 
     def trained(rows: np.ndarray) -> _Trained:
         return train_on(p, ctx.seed, table, raw, y, series, dates, rows)

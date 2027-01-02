@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from adsl.jobs.tabular_regression import Params
 
 CALENDAR = ("hour", "weekday", "weekend", "month", "day_of_year")
+ELAPSED = "elapsed_days"  # never groups rows: the days to predict are not among the known ones
+DATE_PARTS = (*CALENDAR, ELAPSED)
 BLOCKS = 5  # of training time: a row never sees its own block in the history of the target
 SMOOTHING = 20  # rows worth of the overall mean mixed into each group's
 BINS = 10
@@ -86,6 +88,7 @@ def calendar(times: pd.Series, parts) -> dict[str, np.ndarray]:
         "weekend": (times.dt.day_of_week >= 5).astype(int),
         "month": times.dt.month,
         "day_of_year": times.dt.day_of_year,
+        ELAPSED: (times.dt.tz_localize(None) - pd.Timestamp("2000-01-01")).dt.days,
     }
     return {f"calendar {name}": found[name].to_numpy(dtype="float64") for name in dict.fromkeys(parts)}
 

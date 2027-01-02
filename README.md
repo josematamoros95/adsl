@@ -547,10 +547,10 @@ Everything else is chosen from a fixed catalogue, checked before it runs:
 |---|---|
 | Cleaning, training rows only | `drop_zero_runs`, `drop_flat_runs`, `drop_outliers` |
 | Gaps in the inputs | `impute`: `median`, `series_median`, `forward_fill` |
-| Features | `calendar`, `categorical`, `history` (usual target of a group, without the row's own period; only in your design file, because it reads the target), `log_features`, `interactions`, `lags`, `rolling_windows`; `features` picks a subset |
+| Features | `calendar` (hour, weekday, weekend, month, day of the year, and `elapsed_days` to follow a trend), `categorical`, `history` (usual target of a group, without the row's own period; only in your design file, because it reads the target), `log_features`, `interactions`, `lags`, `rolling_windows`; `features` picks a subset |
 | Several series in one table | `series`: the columns that tell them apart |
 | Models | `hist_gradient_boosting`, `random_forest`, `extra_trees`, `ridge` |
-| Grid search, required in model proposals | `grid`: up to 12 combinations, chosen on the end of training, never on validation |
+| Grid search, required in model proposals | `grid`: `standard`, for a track that only compares sets of features, or its own lists of up to 24 combinations (12 in forests). With `standard` or `expand_grid`, a best value at the edge makes the search go on that way, 8 fits at most. Chosen inside training, never on validation; the team reads the lowest error with each value |
 
 `target_transform: log1p` in the design file measures everything on log(1 + target), so `rmse` is the RMSLE.
 
@@ -577,6 +577,8 @@ What is different from a normal investigation:
 
 - Starting the command approves the plan. Criteria stay frozen, the holdout stays hidden, and the limits of calls,
   memory and time stay the same.
+- The team decides which parts of the date to use. The EDA tells it whether the target goes up or down with the
+  days gone by, also among rows of the same series, month and hour; `elapsed_days` lets a model follow that.
 - A model may use `history`, the usual level of the target in a group. It is learned from training rows only.
 - When the test rows cover seasons that the end of training does not show, validation and the holdout are whole weeks
   spread over training (`split: weeks`). The model also learns from later weeks, so the local error may be optimistic.

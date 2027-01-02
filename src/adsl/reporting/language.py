@@ -17,6 +17,7 @@ _VERDICTS = {
     "passed_validation": "Cumple en validación",
 }
 
+_WHERE = {"the end": "el final", "some weeks": "algunas semanas", "a random part": "una parte al azar"}
 _LEVELS = {"low": "bajo", "middle": "medio", "high": "alto"}
 
 # Longer messages come before the shorter ones they contain.
@@ -113,6 +114,13 @@ _MESSAGES = [
         r"(\S+) has (\d+) values far outside its usual range",
         r"\1 tiene \2 valores muy fuera de su rango habitual",
     ),
+    (
+        r"grid search of (\d+) on (the end|some weeks|a random part) of training: best",
+        lambda m: f"búsqueda en grilla de {m[1]} en {_WHERE[m[2]]} del entrenamiento: la mejor",
+    ),
+    (r"(\d+) more past the edges of the grid", r"\1 más allá de los bordes de la grilla"),
+    (r"lowest with each value: ", "el menor con cada valor: "),
+    (r"still best at the edge of the grid: ", "el mejor sigue en el borde de la grilla: "),
     (r"error analysis: ", "análisis de errores: "),
     (
         r"mean absolute error by quarter of the validation period",

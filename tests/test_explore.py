@@ -142,7 +142,7 @@ def test_a_grid_is_bounded_and_valid():
     base = {"target": "y", "time_column": "t"}
     for grid, message in (
         ({"ridge_alpha": [1, 2]}, "cannot tune"),
-        ({"max_depth": [1, 2, 3, 4], "l2": [0, 1, 2, 3]}, "16 combinations"),
+        ({"max_depth": [1, 2, 3, 4, 5], "l2": [0, 1, 2, 3, 4]}, "25 combinations"),
         ({"learning_rate": [0.1, 7]}, "less than or equal to 1"),
     ):
         with pytest.raises(ValidationError, match=message):

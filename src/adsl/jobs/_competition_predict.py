@@ -43,7 +43,7 @@ def predict_part(ctx: JobContext) -> JobOutput:
     raw, y = inputs(p, table), target(p, table)
     lowest = np.nanmin(table[p.target])
     series = build.series_codes(table, p.series)
-    dates = build.calendar(table[p.time_column], build.CALENDAR) if p.calendar or p.history else {}
+    dates = build.calendar(table[p.time_column], build.DATE_PARTS) if p.calendar or p.history else {}
     done = train_on(p, ctx.seed, table, raw, y, series, dates, np.flatnonzero(~np.isnan(y)))
     del raw, table
     blocks = [wanted[i : i + ROWS_AT_ONCE] for i in range(0, len(wanted), ROWS_AT_ONCE)]

@@ -10,7 +10,6 @@ other features and the grid search are described in _tabular_features.py and _ta
 
 from __future__ import annotations
 
-from itertools import product
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
@@ -18,19 +17,14 @@ from pydantic import Field, model_validator
 from adsl.contracts.base import Strict
 from adsl.contracts.llm import FeatureStep
 from adsl.execution.job_types import JobContext, JobOutput, JobType, MetricSpec
+from adsl.jobs import _grid
 from adsl.jobs._steps import coherent, step_problems
 from adsl.jobs.table_profile import JOB as TABLE_PROFILE
 
 Rows = Annotated[int, Field(ge=1, le=500)]
 Name = Annotated[str, Field(min_length=1, max_length=200)]
-MAX_GRID = 12
-# What a grid search may tune in each model.
-TUNABLE = {
-    "hist_gradient_boosting": ("learning_rate", "n_estimators", "max_depth", "min_samples_leaf", "l2"),
-    "random_forest": ("n_estimators", "max_depth", "min_samples_leaf", "max_features"),
-    "extra_trees": ("n_estimators", "max_depth", "min_samples_leaf", "max_features"),
-    "ridge": ("ridge_alpha",),
-}
+TREES = "over 500 only in gradient boosting, and on up to 150,000 rows; more rows are cut to 500"
+MODELS = ("hist_gradient_boosting", "random_forest", "extra_trees", "ridge")
 
 
 class History(Strict):
@@ -98,8 +92,11 @@ class Params(Strict):
     impute: Literal["none", "median", "series_median", "forward_fill"] = Field(
         default="none", description="gaps in the inputs; forward_fill uses the past only"
     )
-    calendar: list[Literal["hour", "weekday", "weekend", "month", "day_of_year"]] = Field(
-        default_factory=list, max_length=5, description="parts of the time column to add as features"
+    calendar: list[Literal["hour", "weekday", "weekend", "month", "day_of_year", "elapsed_days"]] = Field(
+        default_factory=list,
+        max_length=6,
+        description="parts of the time column to add as features; elapsed_days, the days gone by, lets a "
+        "model follow a trend or tell one year from another (after training, trees keep its last level)",
     )
     categorical: list[Name] = Field(
         default_factory=list,
@@ -132,14 +129,19 @@ class Params(Strict):
     model: Literal["hist_gradient_boosting", "random_forest", "extra_trees", "ridge"] = (
         "hist_gradient_boosting"
     )
-    n_estimators: int = Field(default=100, ge=5, le=500)
+    n_estimators: int = Field(default=100, ge=5, le=2000, description=TREES)
+    max_leaf_nodes: int = Field(
+        default=31, ge=2, le=255, description="gradient boosting only: leaves of each tree"
+    )
     max_depth: int | None = Field(default=None, ge=1, le=30)
     learning_rate: float = Field(default=0.1, gt=0, le=1, description="gradient boosting only")
     min_samples_leaf: int | None = Field(
         default=None, ge=1, le=5000, description="not for ridge; null: 20 in boosting, 1 in forests"
     )
     l2: float = Field(default=0.0, ge=0, le=1000, description="gradient boosting only")
-    max_features: float = Field(default=1.0, gt=0, le=1, description="random_forest and extra_trees only")
+    max_features: float = Field(
+        default=1.0, gt=0, le=1, description="share of the inputs each split tries; not for ridge"
+    )
     ridge_alpha: float = Field(default=1.0, gt=0, le=1e6, description="ridge only: regularization strength")
     lags: list[Rows] = Field(
         default_factory=list,
@@ -163,10 +165,12 @@ class Params(Strict):
     recent_fraction: float = Field(
         default=1.0, ge=0.1, le=1, description="trains only on this latest share of the training period"
     )
-    grid: dict[str, Annotated[list[Any], Field(min_length=1, max_length=6)]] = Field(
-        default_factory=dict,
-        description=f"grid search: lists of values, at most {MAX_GRID} combinations, chosen on the end of "
-        f"the training period, never on validation. By model: {TUNABLE}",
+    grid: Literal["standard"] | dict[str, Annotated[list[Any], Field(min_length=1, max_length=6)]] = Field(
+        default_factory=dict, description=_grid.describe(MODELS, "squared error")
+    )
+    expand_grid: bool = Field(
+        default=False,
+        description=f"goes on past the edge of your grid that is best, {_grid.MAX_EXTRA} fits at most",
     )
 
     @model_validator(mode="after")
@@ -177,21 +181,13 @@ class Params(Strict):
         coherent(self)
         if self.split == "weeks" and (self.time_column is None or self.validation_periods > 1):
             raise ValueError("split=weeks needs a time_column and a single validation period")
-        if wrong := sorted(set(self.grid) - set(TUNABLE[self.model])):
-            raise ValueError(
-                f"grid: {self.model} cannot tune {wrong}; it can tune {list(TUNABLE[self.model])}"
-            )
-        found = self.combinations()
-        if len(found) > MAX_GRID:
-            raise ValueError(f"grid: {len(found)} combinations, at most {MAX_GRID}")
-        for values in found:  # each one must be valid by itself
-            type(self).model_validate(self.model_dump(exclude={"grid"}) | values)
+        if self.model in _grid.FORESTS and self.n_estimators > _grid.MANY_TREES:
+            raise ValueError(f"n_estimators: a forest has at most {_grid.MANY_TREES} trees")
+        _grid.validate(self)
         return self
 
     def combinations(self) -> list[dict[str, Any]]:
-        if not self.grid:
-            return []
-        return [dict(zip(self.grid, values, strict=True)) for values in product(*self.grid.values())]
+        return _grid.combinations(self.model, self.grid)
 
 
 def check(params: Params, columns: list[str], facts: dict | None = None) -> list[str]:
@@ -206,8 +202,7 @@ def check(params: Params, columns: list[str], facts: dict | None = None) -> list
     if any(params.target in names for names in (*(h.by for h in params.history), *params.interactions)):
         problems.append("the target cannot be one of its own features")
     problems += [text for text in step_problems(params, columns, facts) if "has no columns" not in text]
-    if len(params.combinations()) < 2:
-        problems.append(f"give a grid of 2 to {MAX_GRID} combinations for {list(TUNABLE[params.model])}")
+    problems += _grid.missing(params)
     return problems
 
 

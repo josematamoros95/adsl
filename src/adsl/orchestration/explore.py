@@ -73,6 +73,7 @@ ALWAYS_TOLD = (
     "possible_leakage",
     "inputs_that_moved_in_the_last_quarter_in_deviations",
     "nearly_identical_inputs",
+    "correlation_of_the_target_with_elapsed_days",
 )
 RELATIONS = "relations_with_the_target"
 RELATIONS_WITH_A_BRIEF = 10  # the agreement already tells the ones that matter

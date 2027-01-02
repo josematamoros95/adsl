@@ -161,6 +161,18 @@ def _moved(x: pd.DataFrame, train: np.ndarray) -> dict[str, float]:
     return {name: _round(v) for name, v in shift[shift.abs().sort_values(ascending=False).index][:10].items()}
 
 
+def _trend(y: pd.Series, times: pd.Series, dates: dict, series: np.ndarray) -> dict[str, float | None]:
+    """Whether the target goes up or down as days go by, also within a series, month and hour."""
+    days = pd.Series(build.calendar(times, (build.ELAPSED,))[f"calendar {build.ELAPSED}"], index=y.index)
+    alike = [series, dates["calendar month"], dates["calendar hour"]]
+    inside = [v - v.groupby(alike).transform("mean") for v in (y, days)]
+
+    def correlation(a: pd.Series, b: pd.Series) -> float | None:
+        return _round(a.corr(b)) if min(a.std(), b.std()) > 1e-9 else None
+
+    return {"overall": correlation(y, days), "same_series_month_and_hour": correlation(*inside)}
+
+
 def group_codes(name: str, table: pd.DataFrame, dates: dict) -> tuple[np.ndarray, list[str]]:
     """The groups of a column for an answer, and how they are called. Texts are never named."""
     if name in build.CALENDAR:
@@ -382,6 +394,7 @@ def measure(ctx: JobContext) -> JobOutput:
             "rmse": _round(y.std(ddof=0)),
             "mae": _round((y - y.mean()).abs().mean()),
         },
+        "correlation_of_the_target_with_elapsed_days": _trend(y, times, dates, series) if dated else None,
         "relations_with_the_target": _relations(x, y, series, table[few], several),
     }
     if several:

@@ -327,3 +327,16 @@ def test_the_command_takes_the_question(home, lab, monkeypatch, tmp_path):
     done = CliRunner().invoke(app, [*base, "--target", "y", "--time-column", "time"])
     assert done.exit_code == 0, done.output
     assert CliRunner().invoke(app, [*base, "--time-column", "time"]).exit_code != 0
+
+
+def test_the_eda_tells_a_trend_from_a_season(measure):
+    times = pd.Series(pd.date_range("2023-01-01", "2025-12-31", freq="6h"))
+    season = 10 * np.sin(times.dt.day_of_year / 58) + np.random.default_rng(0).normal(size=len(times))
+    found = {}
+    for name, slope in (("season", 0), ("trend", 0.01)):
+        y = season + slope * (times - times[0]).dt.days
+        table = pd.DataFrame({"time": times, "x": season, "y": y})
+        facts = json.loads(measure(table, target="y", time_column="time"))
+        found[name] = facts["correlation_of_the_target_with_elapsed_days"]
+    assert abs(found["season"]["same_series_month_and_hour"]) < 0.2
+    assert found["trend"]["same_series_month_and_hour"] > 0.7

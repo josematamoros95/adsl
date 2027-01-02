@@ -161,3 +161,34 @@ def test_the_error_analysis_names_the_inputs_that_moved(tmp_path):
         table["level"] = np.where(table["ts"] >= "2026-01-08 12:00", 9.0, 0.0) + table["signal"]
         table.to_parquet(path)
     assert "since training, in standard deviations: level +" in JOB.run(ctx).summary
+
+
+def growing(tmp_path, **params):
+    """Three years that repeat the same seasons, one level higher each time."""
+    rng = np.random.default_rng(3)
+    times = pd.Series(pd.date_range("2023-01-01", "2025-12-31", freq="6h"))
+    level = times.dt.year - 2023
+    table = pd.DataFrame({"ts": times, "signal": rng.normal(size=len(times))})
+    table["y"] = 5 * level + table["signal"] + 2 * np.sin(times.dt.day_of_year / 58)
+    path = tmp_path / "growing.parquet"
+    table.to_parquet(path)
+    params = Params(**({"target": "y", "time_column": "ts", "split": "weeks"} | params))
+    return JobContext(params=params, seed=1, work_dir=tmp_path, datasets=(path,))
+
+
+def test_elapsed_days_tell_one_year_from_another(tmp_path):
+    season = JOB.run(growing(tmp_path, calendar=["day_of_year"])).metrics["rmse"]
+    trend = JOB.run(growing(tmp_path, calendar=["day_of_year", "elapsed_days"])).metrics["rmse"]
+    assert season > 3 and trend < 0.5
+
+
+def test_elapsed_days_never_group_the_target(tmp_path):
+    with pytest.raises(ValueError, match="elapsed_days"):
+        JOB.run(growing(tmp_path, history=[{"by": ["elapsed_days"], "per_series": False}]))
+    found = JOB.check(Params(target="y", time_column="ts", history=[{"by": ["elapsed_days"]}]), ["y", "ts"])
+    assert any("elapsed_days" in text for text in found)
+
+
+def test_elapsed_days_are_not_reported_as_an_input_that_moved(tmp_path):
+    output = JOB.run(context(tmp_path, calendar=["elapsed_days"]))
+    assert "error analysis" in output.summary and "elapsed_days" not in output.summary
