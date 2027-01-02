@@ -85,6 +85,10 @@ class Queue:
             if row is None:
                 return None
             db.execute("UPDATE queue SET status='running' WHERE id=?", (row["id"],))
+        return self._read(row)
+
+    @staticmethod
+    def _read(row) -> tuple[int, Item]:
         model = ApproveItem if row["kind"] == "approve" else RunItem
         return row["id"], model.model_validate_json(row["item"])
 
@@ -99,10 +103,19 @@ class Queue:
             )
             return found.rowcount == 1
 
-    def recover(self) -> None:
-        """Call only while holding the worker lock: nothing can be running then."""
+    def cut_short(self) -> list[tuple[int, Item]]:
+        """What a worker that died was running. Call only while holding the worker lock."""
         with connect(self.path) as db:
-            db.execute("UPDATE queue SET status='interrupted' WHERE status='running'")
+            rows = db.execute(
+                "SELECT id, kind, item FROM queue WHERE status='running' ORDER BY id"
+            ).fetchall()
+        return [self._read(row) for row in rows]
+
+    def claimed(self) -> set[str]:
+        """Investigations that a worker runs, or goes on with when it is back."""
+        with connect(self.path) as db:
+            rows = db.execute("SELECT investigation_id FROM queue WHERE status='running'").fetchall()
+        return {row["investigation_id"] for row in rows}
 
     def rows(self, limit: int = 50) -> list[dict]:
         with connect(self.path) as db:

@@ -79,5 +79,6 @@ def writable_by_others(folder: Path) -> list[str]:
     done = subprocess.run(
         [str(shell), "-NoProfile", "-NonInteractive", "-Command", ask],
         env={**os.environ, "ADSL_FOLDER": str(folder)}, capture_output=True, text=True, timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )  # fmt: skip
     return groups_that_can_change(done.stdout)

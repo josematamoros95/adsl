@@ -188,6 +188,9 @@ class CompetitionFlow:
         root = self._root(state)
         parts, found = work.prepared["parts"], []
         for number in range(parts):
+            if number < work.parts_done:  # by a process that was cut short later
+                found.append(root / f"predict-{number:03d}" / jobs.PREDICTIONS)
+                continue
             self.engine.make_time(state)
             if self.engine._remaining() <= 0:
                 work.problems.append(f"no time left after {number} of {parts} parts")
@@ -232,7 +235,9 @@ class CompetitionFlow:
             score_holdout=False,
         )
         folder = self._root(state) / name
-        result = JobRunner(JobRegistry([job_type]), limits, engine.data_roots(state.request)).run(job, folder)
+        result = JobRunner(
+            JobRegistry([job_type]), limits, engine.data_roots(state.request), again=engine.again
+        ).run(job, folder)
         if result.status != "succeeded":
             state.competition.problems.append(redact(f"{result.error_kind}: {result.error}", 500))
             return None

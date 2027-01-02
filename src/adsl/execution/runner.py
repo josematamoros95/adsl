@@ -7,6 +7,7 @@ import inspect
 import math
 import multiprocessing
 import platform
+import shutil
 import threading
 import time
 from datetime import UTC, datetime
@@ -30,15 +31,21 @@ RESULT_FILE = "result.json"
 
 
 class JobRunner:
-    def __init__(self, registry: JobRegistry, config: ExecutionConfig, data_roots: list[str]) -> None:
+    def __init__(
+        self, registry: JobRegistry, config: ExecutionConfig, data_roots: list[str], *, again: bool = False
+    ) -> None:
+        """again: a job that was cut short runs from the start, in place of what it left."""
         self.registry = registry
         self.config = config
         self.data_roots = data_roots
+        self.again = again
         self.cancelled = threading.Event()  # set it to make every running job end soon
 
     def run(self, job: ExperimentJob, work_dir: Path, threads: int | None = None) -> ExperimentResult:
         """Safe to call from several threads. `threads` is this job's share of the CPU limit."""
         started = datetime.now(UTC)
+        if self.again and work_dir.exists():
+            shutil.rmtree(work_dir)
         work_dir.mkdir(parents=True, exist_ok=False)
         work_dir = work_dir.resolve()
 

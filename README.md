@@ -205,6 +205,7 @@ adsl run "Objective" --queue      # leave it for later, with the same options
 | Command | What it does |
 |---|---|
 | `adsl approve <id>` | Continues one that waits for you. Add `--offline` if it was offline, `--note "..."` to redirect, `--no-papers` to skip a search |
+| `adsl serve`, `adsl service install\|status\|start\|stop\|remove` | The page and the worker in one process; the same as a scheduled task |
 | `adsl queue`, `adsl work [--watch]` | Shows the queue; runs it in order, or keeps waiting for more |
 | `adsl status [id]`, `adsl report <id>` | Lists investigations or shows one; prints the path of its report |
 | `adsl ui [--port 8765] [--no-browser] [--allow-approve]` | Opens the live page; with the last option, it has approval buttons |
@@ -419,10 +420,31 @@ is counted.
 tonight's calls, run time or the subscription's quota run out, `adsl work` stops and leaves the rest queued;
 with `--watch` it waits instead and goes on where it was, even in the middle of an investigation: until noon,
 when the caps start again, or trying the subscription again after one hour and then every two (each try counts
-as a call). The time waited is not run time. An investigation whose process ends (Ctrl+C, a restart) is not
-resumed. A
+as a call). The time waited is not run time. If the process dies (a restart, a power cut), the next `adsl work`
+goes on with that investigation from the start of the stage it was in: finished experiments are not repeated,
+but a cut model call may be made again, and counts. After dying four times it is left as `needs_review`.
+Ctrl+C in a terminal ends the investigation instead. A
 request that needs approval is left waiting and the next one starts. `adsl approve` while the lab is busy
 joins the queue, ahead of new requests. `adsl queue --cancel <n>` removes a pending one.
+
+### Keeping the lab open
+
+`adsl serve` is the page and the worker in one process. To have it always, without windows:
+
+```powershell
+adsl service install      # a scheduled task, ADSL: starts now and 30 seconds after you sign in
+adsl service status       # whether it, its worker and its page are alive, and where its log is
+adsl service stop         # pauses it: what was running goes on at the next start
+adsl service start
+adsl service remove
+```
+
+It needs no administrator. It is a task of yours and not a Windows service, because a service runs with another
+account, without your Claude login; so it is closed while you are signed out. It restarts up to three times if it
+fails. While something runs, the computer does not sleep by itself, also on battery; closing the lid or running
+out of battery still stops it. With an empty queue it makes no model call. The task belongs to one folder (the
+one in `ADSL_HOME`) and uses the environment that installed it: for a lab that does not change while you edit
+the code, install ADSL there without `-e`.
 
 ### Variants: many configurations in one investigation
 

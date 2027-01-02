@@ -17,6 +17,7 @@ import yaml
 from adsl.config import ConfigError, Lab, init_home, load_lab, new_profile
 from adsl.contracts.investigation import InvestigationRequest, InvestigationState, Stage, Status
 from adsl.contracts.llm import ExperimentDesign
+from adsl.execution.awake import awake
 from adsl.redaction import printable
 from adsl.variants import VariantSpec, expand
 
@@ -547,7 +548,6 @@ def work(
     requests = Queue(lab.db_path)
     try:
         with investigation_lock(lab.runtime, "worker"):
-            requests.recover()
             _work(lab, requests, watch, pace)
     except LabBusyError as exc:
         raise _fail(exc) from None
@@ -559,9 +559,10 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
     from adsl.orchestration.lock import LabBusyError
     from adsl.orchestration.queue import RunItem
 
-    told = None
+    told, cut = None, requests.cut_short()
     while True:
-        claimed = requests.claim()
+        late = bool(cut)  # a worker died while it ran this one
+        claimed = cut.pop(0) if late else requests.claim()
         if claimed is None:
             if not watch:
                 _echo("the queue is empty")
@@ -570,7 +571,10 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
             continue
         number, item = claimed
         if not item.offline and (cap := _cap_reached(lab)):
-            requests.finish(number, "pending")
+            if late:
+                cut.insert(0, claimed)
+            else:
+                requests.finish(number, "pending")
             if not watch:
                 _echo(f"{cap}; the remaining requests stay queued")
                 return
@@ -583,20 +587,30 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
         run = isinstance(item, RunItem)
         _echo(f"--- request {number}: {item.request.title if run else 'approval of ' + item.title}")
 
-        def action(engine, item=item, run=run):
+        def action(engine, item=item, run=run, late=late):
+            if late and (left := _left_by_a_dead_worker(lab, item)):
+                if left.status is Status.RUNNING:
+                    _echo("its process had ended: the work goes on")
+                    return engine.resume(str(left.request.investigation_id))
+                if run or left.status is not Status.AWAITING_APPROVAL:
+                    return left  # it had ended; only the queue did not know
             if run:
                 return engine.start(item.request, item.manual, item.variants, item.earlier)
             return engine.approve(item.investigation_id, item.note, item.papers, item.seen)
 
         try:
             profile = item.request.profile if run else item.profile
-            state = _attempt(lab, profile, item.offline, action, pace, patient=watch)
+            with awake():
+                state = _attempt(lab, profile, item.offline, action, pace, patient=watch)
         except Refused as exc:
             requests.finish(number, "failed", str(exc))
             _echo(f"error: {exc}", err=True)
             continue
         except LabBusyError as exc:
-            requests.finish(number, "pending")
+            if late:
+                cut.insert(0, claimed)
+            else:
+                requests.finish(number, "pending")
             if not watch:
                 raise _fail(f"{exc}; the queue is unchanged") from None
             time.sleep(poll_seconds)
@@ -607,6 +621,18 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
         requests.finish(number, "done", str(state.status))
         _show(state)
         _start_again(lab, state)
+
+
+def _left_by_a_dead_worker(lab: Lab, item) -> InvestigationState | None:
+    """The investigation of a request, or None if the worker died before creating it."""
+    from adsl.orchestration.queue import RunItem
+    from adsl.orchestration.store import Store
+
+    key = str(item.request.investigation_id) if isinstance(item, RunItem) else item.investigation_id
+    try:
+        return Store(lab.db_path).load(key)
+    except KeyError:
+        return None
 
 
 def _cap_reached(lab: Lab) -> str | None:
@@ -890,6 +916,93 @@ def ui(
             server.serve_forever()
         except KeyboardInterrupt:
             _echo("stopped")
+
+
+RETRY_SECONDS = 60
+
+
+@app.command()
+def serve(
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port on 127.0.0.1.")] = 8765,
+    log: Annotated[bool, typer.Option("--log", help="Write to runtime/service.log, not here.")] = False,
+) -> None:
+    """The whole lab in one process: the page, and the worker that runs the queue."""
+    import threading
+    import traceback
+    from datetime import datetime
+
+    from adsl import service
+    from adsl.dashboard.server import DashboardServer
+    from adsl.orchestration.lock import LabBusyError, investigation_lock
+    from adsl.orchestration.queue import Queue
+
+    lab = _lab()
+    lab.make_dirs()
+    if log:
+        service.write_to_log(lab.runtime)
+    try:
+        with investigation_lock(lab.runtime, "worker"), DashboardServer(lab, port) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            _echo(f"{datetime.now():%Y-%m-%d %H:%M} the lab is open: {server.url}")
+            try:
+                while True:
+                    try:
+                        _work(lab, Queue(lab.db_path), watch=True)
+                    except Exception:  # one request must not close the lab
+                        traceback.print_exc()
+                        time.sleep(RETRY_SECONDS)
+            finally:
+                server.shutdown()
+    except LabBusyError as exc:
+        raise _fail(exc) from None
+    except OSError as exc:
+        raise _fail(f"port {port} is in use or not available: {exc}") from None
+    except KeyboardInterrupt:
+        _echo("stopped")
+
+
+class Action(StrEnum):
+    install = "install"
+    status = "status"
+    start = "start"
+    stop = "stop"
+    remove = "remove"
+
+
+@app.command(name="service")
+def control_service(
+    action: Action,
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Of the page, with install.")] = 8765,
+) -> None:
+    """Keep the lab open from the moment you sign in, without windows (a scheduled task of Windows)."""
+    from adsl import service
+    from adsl.orchestration.lock import held
+
+    lab = _lab()
+    try:
+        if action is Action.install:
+            if held(lab.runtime, "worker") and not service.show():
+                raise service.ServiceError("close 'adsl work' or 'adsl serve' first")
+            service.install(lab.home, port)
+            service.start()
+        elif action is Action.start:
+            service.start()
+        elif action is Action.stop:
+            service.stop(lab.home)
+        elif action is Action.remove:
+            service.remove(lab.home)
+        now = service.show()
+    except service.ServiceError as exc:
+        raise _fail(exc) from None
+    if not now:
+        _echo("not installed: 'adsl service install'")
+        return
+    _echo(f"task:    {service.TASK}, {now['state']}")
+    _echo(f"lab:     {now['folder']}")
+    if action not in (Action.install, Action.start):
+        _echo(f"worker:  {'open' if held(lab.runtime, 'worker') else 'closed'}")
+        _echo(f"page:    {'answers' if service.answers(port) else 'no answer'} on http://127.0.0.1:{port}/")
+    _echo(f"log:     {lab.runtime / service.LOG}")
 
 
 if __name__ == "__main__":

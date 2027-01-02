@@ -232,6 +232,7 @@ class InvestigationState(Strict):
     reason: str | None = None
     offline: bool = False
     waiting: str | None = None  # for the quota, and until when
+    resumed: int = 0  # times that its process died and another one went on with it
     active_seconds: float = 0  # run time in earlier sessions, excluding time awaiting approval
     manual_design: ExperimentDesign | None = None
     variants: list[Variant] = Field(default_factory=list, max_length=100)  # empty: no sweep

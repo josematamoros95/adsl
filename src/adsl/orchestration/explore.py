@@ -194,6 +194,8 @@ class ExploreFlow:
             *engine.tracks.context(state, brief=False),
         ]
         for name, instructions in ANALYSTS.items():
+            if any(a.name == name for a in found.analysts):
+                continue  # the study was cut short after this one
             sections = [*shared, Section("metrics", "colleagues_so_far", self.talk(found))]
             answer = gateway.ask("explore", instructions, sections, DataFindings, problems=problems)
             found.analysts.append(Analyst(name=name, **answer.model_dump()))
@@ -204,14 +206,15 @@ class ExploreFlow:
         questions = list(
             {q.model_dump_json(exclude={"why"}): q for a in found.analysts for q in a.questions}.values()
         )
-        if questions and (state.manual_design or state.request.target):
+        if questions and not found.answers and (state.manual_design or state.request.target):
             found.answers = self._measure(state, "exploration-answers", questions) or []
             engine.store.save(state, f"{len(found.answers)} of {len(questions)} questions were measured")
 
         talk = Section("metrics", "team", self.talk(found))
-        doubts = gateway.ask("doubts", prompts.EXPLORE_DOUBTS, [*shared, talk], DataDoubts)
-        found.doubts = doubts.doubts
-        engine.store.save(state, f"the critic raised {len(found.doubts)} doubts")
+        if not found.doubts:
+            doubts = gateway.ask("doubts", prompts.EXPLORE_DOUBTS, [*shared, talk], DataDoubts)
+            found.doubts = doubts.doubts
+            engine.store.save(state, f"the critic raised {len(found.doubts)} doubts")
 
         if engine.features.wanted(state):
             return  # the feature plan closes the study: it is what the team agrees on
@@ -256,7 +259,7 @@ class ExploreFlow:
         )
         # A plan can be asked for again, never the exploration, so these folders are new.
         directory = engine.lab.workspaces / str(request.investigation_id) / folder
-        runner = JobRunner(JobRegistry([job_type]), limits, engine.data_roots(request))
+        runner = JobRunner(JobRegistry([job_type]), limits, engine.data_roots(request), again=engine.again)
         result = runner.run(job, directory)
         if result.status != "succeeded":
             state.exploration.problems.append(redact(f"{result.error_kind}: {result.error}", 500))

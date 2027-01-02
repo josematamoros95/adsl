@@ -40,6 +40,7 @@ from adsl.contracts.investigation import (
     Variant,
 )
 from adsl.contracts.llm import Critique, ExperimentDesign, Redesign, Triage
+from adsl.execution import awake
 from adsl.execution.evaluator import design_problems, evaluate, reproduced
 from adsl.execution.job_types import JobType
 from adsl.execution.paths import resolve_dataset
@@ -58,6 +59,7 @@ from adsl.orchestration.features import FeatureFlow
 from adsl.orchestration.library import LibraryFlow
 from adsl.orchestration.lock import investigation_lock
 from adsl.orchestration.memory import MAX_INVESTIGATIONS, join, recall
+from adsl.orchestration.queue import Queue
 from adsl.orchestration.store import Store, holdout_uses
 from adsl.orchestration.tracks import TrackFlow, without_repeating
 from adsl.redaction import redact
@@ -68,6 +70,7 @@ from adsl.tracking.mlflow_client import Tracker
 CALLS_FOR_REDESIGN_AND_CRITIC = 2
 # A patient run starts nothing with less of the night left than this many experiments at their limit.
 EXPERIMENTS_AHEAD = 3
+MAX_RESUMES = 3  # a run that keeps dying must not do it forever
 POLL_SECONDS = 5
 SIGN_OF_LIFE_SECONDS = 240  # the page stops believing a run that saves nothing for long
 MAX_LOOP_ITERATIONS = 30  # model-designed iterations; a sweep is bounded by its variants
@@ -86,6 +89,7 @@ class Engine:
         self.lab = lab
         self.patient = patient
         self.sleep = time.sleep
+        self.again = False  # going on with a run whose process died
         self.profile = lab.profile(profile_name)
         self.registry = JobRegistry.for_profile(self.profile)
         self.backend = backend or make_backend(lab.llm, lab.runtime)
@@ -133,6 +137,25 @@ class Engine:
         offline = self.backend.name == "fake"  # canned lessons never reach a real run
         done = self.store.finished_in_project(request.project, request.profile, offline, MAX_INVESTIGATIONS)
         return recall([s for s in done if s.request.investigation_id != request.follows], self.registry)
+
+    def resume(self, investigation_id: str) -> InvestigationState:
+        """Go on with a run whose process died, from the start of the stage that it was in.
+
+        What is saved stays: no finished experiment runs twice. The calls of that stage may be made again,
+        and count.
+        """
+        with investigation_lock(self.lab.runtime):
+            state = self.store.load(investigation_id)
+            if state.status is not Status.RUNNING:
+                raise RequestError(f"investigation is {state.status}, not cut short")
+            if state.resumed >= MAX_RESUMES:
+                reason = f"process ended unexpectedly during {state.stage}, {state.resumed + 1} times"
+                self._abort(state, Status.NEEDS_REVIEW, reason)
+                return state
+            state.resumed += 1
+            self.again = self.runner.again = True
+            self.store.save(state, f"the process had ended during {state.stage}: the work goes on from there")
+            return self._drive(state)
 
     def approve(
         self, investigation_id: str, note: str | None = None, papers: bool = True, seen: str | None = None
@@ -339,11 +362,13 @@ class Engine:
         state.waiting = f"{until.astimezone():%Y-%m-%d %H:%M}"
         self.store.save(state, redact(f"waiting until {state.waiting}: {why}", 500))
         polls = 0
+        awake.release()  # there is nothing to do: the computer may sleep
         while self.ledger.now() < until:  # by the clock, so that a computer that slept does not wait more
             self.sleep(POLL_SECONDS)
             polls += 1
             if polls % (SIGN_OF_LIFE_SECONDS // POLL_SECONDS) == 0:
                 self.store.save(state, None)
+        awake.hold()
         state.waiting = None
         self._session = self.ledger.open_session(str(state.request.investigation_id), self.backend.name)
         self.store.save(state, "the wait is over: the work goes on where it was")
@@ -455,12 +480,15 @@ class Engine:
 
     def _execute(self, state: InvestigationState) -> tuple[Stage, str]:
         iteration = state.iterations[-1]
+        if iteration.result and not any(i.result is None for i in state.iterations):
+            return Stage.EVALUATE, "the experiments had already ended"
         if self._remaining() <= 0:
             return self._conclude(state, Status.NEEDS_REVIEW, "wall-clock cap reached", critic=False)
         pending = [i for i in state.iterations if i.result is None]
         if len(pending) > 1:
             self._run_parallel(state, pending)
             return Stage.EVALUATE, f"round {iteration.round}: {len(pending)} experiments ended"
+        iteration = pending[0]
         iteration.started_at = datetime.now(UTC)
         self.store.save(state, None)
         iteration.result = self._run_job(state, iteration, f"iteration-{iteration.number:02d}")
@@ -887,10 +915,12 @@ def without_titles(schema: dict) -> dict:
 def recover_interrupted(store: Store) -> list[str]:
     """Close runs whose process died. Call only while holding the investigation lock.
 
-    They are not resumed: it is unknown whether their last stage completed.
+    Those that a worker ran are left for it: it goes on with them.
     """
-    recovered = []
+    recovered, left = [], Queue(store.path).claimed()
     for state in store.running():
+        if str(state.request.investigation_id) in left:
+            continue
         state.status = state.verdict = Status.NEEDS_REVIEW
         state.reason = f"process ended unexpectedly during {state.stage}"
         store.save(state, state.reason)
