@@ -255,3 +255,12 @@ def test_the_log_does_not_grow_forever(tmp_path, monkeypatch):
     service.write_to_log(tmp_path)
     sys.stdout.close()
     assert (tmp_path / service.LOG).stat().st_size == 0
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a scheduled task of Windows")
+def test_windows_says_when_there_is_no_task(tracked_lab, monkeypatch):
+    monkeypatch.setattr(service, "TASK", "ADSL test that nobody installs")
+    assert service.show() is None
+    for action in (service.start, lambda: service.stop(tracked_lab.home)):
+        with pytest.raises(service.ServiceError, match="not installed"):
+            action()

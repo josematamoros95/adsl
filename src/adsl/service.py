@@ -54,7 +54,7 @@ def _powershell(script: str, **values: str) -> str:
         raise ServiceError("the service needs Windows; elsewhere, run 'adsl serve' with your own supervisor")
     shell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     done = subprocess.run(
-        [str(shell), "-NoProfile", "-NonInteractive", "-Command", _COMMON + script],
+        [str(shell), "-NoProfile", "-NonInteractive", "-Command", _COMMON + script + "\nexit 0"],
         env={**os.environ, "ADSL_TASK": TASK, **values},
         capture_output=True,
         text=True,
@@ -90,7 +90,13 @@ def install(home: Path, port: int) -> None:
     )
 
 
+def _needed() -> None:
+    if not show():
+        raise ServiceError("the service is not installed: 'adsl service install'")
+
+
 def start() -> None:
+    _needed()
     _powershell(_START)
 
 
@@ -98,6 +104,7 @@ def stop(home: Path, patience: float = 20) -> None:
     """What was running is not lost: it goes on at the next start."""
     from adsl.orchestration.lock import held
 
+    _needed()
     _powershell(_STOP)
     until = time.monotonic() + patience
     while held(home / "runtime", "worker"):
