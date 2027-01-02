@@ -371,8 +371,16 @@ before that, and only that measurement can accept it. With `--design`, your expe
 
 When a track's experiment fails, or its result is more than 25% behind the best, it may ask the best track one
 question and try once more before the expert's review. It happens at most once a round, keeps the track's own idea and
-is recorded in the report. The tracks do not talk otherwise: they are useful because they stay different. Turn it off
+is recorded in the report. Turn it off
 with `--no-consult`.
+
+With `--talk` (always with `adsl kaggle --team`), each track also has a researcher, a fast model. They study the
+EDA, one per track, and after every round each reads its result and what its colleagues said, and writes a
+finding, a lesson, a reply and a proposal. The expert weighs all of it against the measurements before deciding:
+none of it is evidence, and only the expert's lessons reach other investigations. With `--papers` they may ask,
+once, for another search, which waits for your approval like the first. It costs one small call per track and round.
+Six tracks that talk leave room for only one expert review in the 30,000 characters that a profile allows by
+default: set `max_prompt_chars: 60000` in that profile for four rounds.
 
 You can be the expert's boss: `--review` pauses after each decision. `adsl approve <id>` follows it;
 `adsl approve <id> --note "drop the forest, try longer lags"` has it decided again with your guidance. The
@@ -587,7 +595,7 @@ What is different from a normal investigation:
   a minimum: like any experiment, the chosen one must also beat the baseline on validation and on the holdout.
 
 It works for numeric targets judged by `rmsle`, `rmse` or `mae`. The first run creates the profile `kaggle-<folder>`,
-which lets models see names of tables and columns, and metrics. `--team` adds the three researchers, and `--queue`
+which lets models see names of tables and columns, and metrics. `--team` adds a researcher per track, who talk every round, and `--queue`
 leaves the run for `adsl work`. `--papers` adds the librarian: it is the only thing that stops a competition, until you
 approve its searches on the page or with `adsl approve <id>`.
 

@@ -79,8 +79,8 @@ class JobRunner:
         except (RegistryError, PathPolicyError, ValueError) as exc:
             return reject("policy", exc)
 
-        free_mb = psutil.virtual_memory().available / MB
-        if free_mb < self.config.min_free_ram_mb:
+        if not self.enough_memory():
+            free_mb = psutil.virtual_memory().available / MB
             return reject("resources", f"{free_mb:.0f} MB RAM free, {self.config.min_free_ram_mb} required")
 
         revision = code_revision(job_type)
@@ -129,6 +129,9 @@ class JobRunner:
             summary=redact(value["summary"]),
             **common,
         )
+
+    def enough_memory(self) -> bool:
+        return psutil.virtual_memory().available / MB >= self.config.min_free_ram_mb
 
     def _supervise(
         self,

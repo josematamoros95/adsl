@@ -22,8 +22,9 @@ from adsl.contracts.result import Diagnostics
 from adsl.eda import ID_PATTERN, EdaReport
 from adsl.execution.registry import JobRegistry
 from adsl.llm.ledger import night_of
-from adsl.orchestration.explore import ANALYSTS
+from adsl.orchestration.explore import analysts
 from adsl.orchestration.store import HOLDOUT_LOOKS, holdout_uses
+from adsl.orchestration.talk import TalkFlow
 from adsl.reporting.language import speaker, translate
 
 BUSY_TIMEOUT_SECONDS = 1.0
@@ -258,6 +259,7 @@ def detail(lab: Lab, investigation_id: str, *, full: bool = True) -> dict | None
         "iterations": iterations,
         "sweep": _sweep(state),
         "consultations": [c.model_dump() for c in state.consultations],
+        "talk": [n.model_dump() for n in state.talk],
         "reviews": [r.model_dump() for r in state.reviews],
         "office": office(state, calls),
         "benches": _benches(state, lab.settings.language),
@@ -339,11 +341,17 @@ def _scientist(state: InvestigationState, iteration: Iteration) -> dict:
     asked = next(
         (c for c in state.consultations if (c.round, c.track) == (iteration.round, iteration.track)), None
     )
+    said = {n.track: n for n in state.talk if n.round == iteration.round}
+    note, helper = said.get(iteration.track), asked and asked.helper
+    if _next_to_talk(state) == iteration.track:
+        doing = "thinking"
+    if note:
+        helper = note.to or helper
     return {
         "role": "scientist",
-        "helper": asked and asked.helper,
+        "helper": helper,
         "doing": doing,
-        "says": iteration.design.hypothesis,
+        "says": f"{note.finding} {note.reply}".strip() if note else iteration.design.hypothesis,
         "since": iteration.started_at.isoformat() if doing == "working" else None,
         "result": f"{metric} {value:.3g}" if value is not None else None,
         "decision": evaluation and evaluation.decision,
@@ -354,6 +362,17 @@ def _scientist(state: InvestigationState, iteration: Iteration) -> dict:
         "round": iteration.round or iteration.number,
         "task": f"{state.request.investigation_id}/{iteration.number}",
     }
+
+
+def _next_to_talk(state: InvestigationState) -> str | None:
+    """The track whose researcher is writing to the others. They speak in the order of the round."""
+    if not state.request.talk or state.status is not Status.RUNNING or state.stage is not Stage.EXPERT:
+        return None
+    current = state.iterations[-1].round
+    if any(r.round == current for r in state.reviews):
+        return None
+    said = {n.track for n in state.talk if n.round == current}
+    return next((i.track for i in TalkFlow.speakers(state, current) if i.track not in said), None)
 
 
 def _benches(state: InvestigationState | None, language: str) -> list[dict]:
@@ -500,7 +519,7 @@ def _analysts(state: InvestigationState | None) -> list[dict]:
     done = state.exploration.analysts if state.exploration else []
     studying = state.status is Status.RUNNING and state.stage is Stage.EXPLORE
     people = []
-    for number, name in enumerate(ANALYSTS):
+    for number, name in enumerate(analysts(state.request)):
         found = done[number] if number < len(done) else None
         doing = "done" if found else "thinking" if studying and number == len(done) else "queued"
         says = " ".join(f.text for f in found.findings) if found else f"{name}: studying the table"

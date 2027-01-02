@@ -15,7 +15,8 @@ routing:                       # stage -> model alias
   joins: fast                  # how the tables of a competition become one
   queries: fast                # the librarian's searches
   papers: reasoning            # and the summary of what was found
-  explore: reasoning           # the researchers who study the table
+  explore: fast                # the researchers who study the table
+  discuss: fast                # the researchers, after every round
   doubts: reasoning            # the critic on what they found
   brief: reasoning             # what the team agrees on
   features: reasoning          # the plan of features and preprocessing

@@ -18,6 +18,7 @@ from adsl.contracts.llm import (
     Focus,
     JoinPlan,
     PaperReview,
+    ResearcherNote,
     Retrospective,
     Triage,
 )
@@ -62,6 +63,7 @@ class InvestigationRequest(Strict):
     approved_in: UUID | None = None  # that cycle; only the engine sets it, never a request of a person
     # Investigations of one project learn from each other; without it, a request stands alone.
     project: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,59}$")
+    talk: bool = False  # with tracks: a researcher per track reads each round and talks to the others
     consult: bool = True  # with tracks: one that fails or falls behind may ask the best one, once a round
     follows: UUID | None = None  # the earlier investigation this one continues
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -144,6 +146,11 @@ class Consultation(Strict):
     answer: str | None = None
 
 
+class TalkNote(ResearcherNote):
+    round: int
+    track: str
+
+
 class EarlierWork(Strict):
     """What a follow-up inherits. Nothing here comes from the holdout or from anyone who saw it."""
 
@@ -187,6 +194,8 @@ class Library(Strict):
     searched_at: datetime | None = None
     papers: list[Paper] = Field(default_factory=list)
     review: PaperReview | None = None
+    summarized: int = 0  # how many of the papers the review already covers
+    asked_in: int | None = None  # the round in which the researchers asked for more, once at most
     problems: list[str] = Field(default_factory=list)
 
 
@@ -241,6 +250,7 @@ class InvestigationState(Strict):
     iterations: list[Iteration] = Field(default_factory=list)
     reviews: list[ExpertRecord] = Field(default_factory=list)
     consultations: list[Consultation] = Field(default_factory=list)
+    talk: list[TalkNote] = Field(default_factory=list)  # of the researchers, after each round
     notes: list[str] = Field(default_factory=list)  # guidance written by the person
     earlier: EarlierWork | None = None
     library: Library | None = None

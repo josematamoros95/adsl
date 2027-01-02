@@ -251,6 +251,9 @@ def run(
         str | None,
         typer.Option(help="Learn from this project's earlier investigations, and teach the next ones."),
     ] = None,
+    talk: Annotated[
+        bool, typer.Option("--talk", help="With --tracks: a researcher per track, who talk every round.")
+    ] = False,
     consult: Annotated[
         bool,
         typer.Option(help="With --tracks: one that fails or falls behind may ask the best, once a round."),
@@ -305,7 +308,8 @@ def run(
             else max(12, 3 * rounds + 6 if tracks else max_iterations + 5)
             + 2 * papers
             + (7 if explore else 2 * features) * bool(dataset)
-            + 4 * (cycles > 1),
+            + 4 * (cycles > 1)
+            + talk * (tracks * rounds + max(0, tracks - 3)),
             max_runtime_minutes=max_minutes,
             approval_required=require_approval,
             tracks=tracks,
@@ -318,6 +322,7 @@ def run(
             autonomous=autonomous,
             project=project,
             consult=consult,
+            talk=talk,
             follows=prior.request.investigation_id if follow else None,
         )
         if (target or time_column) and manual:
@@ -326,6 +331,8 @@ def run(
             raise ValueError("--time-column needs --target")
         if autonomous and cycles < 2:
             raise ValueError("--autonomous needs --cycles")
+        if talk and not tracks:
+            raise ValueError("--talk needs --tracks")
         if review and not tracks:
             raise ValueError("--review needs --tracks")
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -369,12 +376,15 @@ def kaggle(
     tracks: Annotated[int, typer.Option(min=2, max=6)] = 3,
     rounds: Annotated[int, typer.Option(min=1, max=8)] = 3,
     explore: Annotated[
-        bool, typer.Option("--team", help="Three researchers study the EDA first (4 more calls).")
+        bool,
+        typer.Option("--team", help="A researcher per track studies the EDA, and they talk every round."),
     ] = False,
     papers: Annotated[
         bool, typer.Option("--papers", help="Search published papers first (2 more calls); it waits for you.")
     ] = False,
-    max_calls: Annotated[int, typer.Option(help="Model calls at most; models.yaml has its own cap.")] = 15,
+    max_calls: Annotated[
+        int | None, typer.Option(help="Model calls at most; fits the team. models.yaml has its own cap.")
+    ] = None,
     max_minutes: Annotated[float, typer.Option()] = 240,
     project: Annotated[str | None, typer.Option(help="Learn within this project.")] = None,
     queue: Annotated[bool, typer.Option("--queue", help="Leave it for 'adsl work'.")] = False,
@@ -406,8 +416,11 @@ def kaggle(
             tracks=tracks,
             max_rounds=rounds,
             explore=explore,
+            talk=explore,
             papers=papers,
-            max_llm_calls=max_calls,
+            max_llm_calls=max_calls
+            if max_calls is not None
+            else 15 + 4 * papers + explore * (max(3, tracks) + 1 + tracks * rounds),
             max_runtime_minutes=max_minutes,
             project=project,
         )

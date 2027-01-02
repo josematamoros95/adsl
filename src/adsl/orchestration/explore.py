@@ -5,8 +5,9 @@ planner always receives that profile. It needs to know the target, the time colu
 the design file or from the request, because they say which rows are for training.
 
 Then the team studies it, unless the request says no. With a feature plan (features.py), that plan is the
-agreement and there is no other. Three researchers read those measurements one after
-another, each with what the earlier ones found, and may ask for more from a fixed list. The critic questions
+agreement and there is no other. Three researchers, or one per track if they talk, read those measurements
+one after another, each with what the earlier ones found, and may ask for more from a fixed list. The
+critic questions
 the findings with the answers at hand, and the expert writes what the team agrees on: what to clean, which
 relations matter and which features to try. The planner, the expert and later rounds receive that agreement.
 
@@ -45,7 +46,12 @@ ANALYSTS = {
     "Data quality": prompts.EXPLORE_QUALITY,
     "Relations": prompts.EXPLORE_RELATIONS,
     "Process": prompts.EXPLORE_PROCESS,
+    "Stability": prompts.EXPLORE_STABILITY,
+    "Features": prompts.EXPLORE_FEATURES,
+    "Signal": prompts.EXPLORE_SIGNAL,
 }
+USUAL_TEAM = 3  # the first ones; when the tracks talk, one for each track
+SAID_IN_A_LARGE_TEAM = {"findings": 3, "questions": 2}  # of each, so that all of it fits in a prompt
 # What decides which rows are for training: nobody may change it once the EDA has looked at them.
 SPLIT_PARAMS = (
     "target",
@@ -77,8 +83,11 @@ ALWAYS_TOLD = (
 )
 RELATIONS = "relations_with_the_target"
 RELATIONS_WITH_A_BRIEF = 10  # the agreement already tells the ones that matter
-CALLS = len(ANALYSTS) + 2  # and the critic and the expert
 CALLS_FOR_THE_REST = 4  # a plan, an expert review, the final critic and one repair
+
+
+def analysts(request: InvestigationRequest) -> list[str]:
+    return list(ANALYSTS)[: max(USUAL_TEAM, request.tracks if request.talk else 0)]
 
 
 def _task(job_type: JobType) -> str:
@@ -167,7 +176,7 @@ class ExploreFlow:
         self.engine.store.save(state, "the data was measured")
         if state.variants or not self.may_send():
             return Stage.DESIGN, "the data was measured; nobody else plans this investigation"
-        if self.engine._gateway.remaining_calls() < CALLS + CALLS_FOR_THE_REST:
+        if self.engine._gateway.remaining_calls() < len(analysts(state.request)) + 2 + CALLS_FOR_THE_REST:
             found.problems.append("not enough calls for the team to study the table")
             return Stage.DESIGN, found.problems[-1]
         try:
@@ -194,14 +203,18 @@ class ExploreFlow:
             Section("metrics", "table", found.facts),
             *engine.tracks.context(state, brief=False),
         ]
-        for name, instructions in ANALYSTS.items():
+        team = analysts(state.request)
+        for name in team:
             if any(a.name == name for a in found.analysts):
                 continue  # the study was cut short after this one
             sections = [*shared, Section("metrics", "colleagues_so_far", self.talk(found))]
-            answer = gateway.ask("explore", instructions, sections, DataFindings, problems=problems)
-            found.analysts.append(Analyst(name=name, **answer.model_dump()))
+            answer = gateway.ask("explore", ANALYSTS[name], sections, DataFindings, problems=problems)
+            said = answer.model_dump()
+            if len(team) > USUAL_TEAM:
+                said = {k: v[: SAID_IN_A_LARGE_TEAM[k]] for k, v in said.items()}
+            found.analysts.append(Analyst(name=name, **said))
             engine.store.save(
-                state, f"{name}: {len(answer.findings)} findings, {len(answer.questions)} questions"
+                state, f"{name}: {len(said['findings'])} findings, {len(said['questions'])} questions"
             )
 
         questions = list(

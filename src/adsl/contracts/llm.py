@@ -307,6 +307,20 @@ class Help(Strict):
     parameters: dict[str, Any]
 
 
+class ResearcherNote(Strict):
+    """What the researcher of a track tells the others after a round. Guidance, never evidence."""
+
+    finding: str = Field(min_length=1, max_length=700, description="what your result says about the data")
+    lesson: str = Field(min_length=1, max_length=500, description="reusable, with the number behind it")
+    to: str | None = Field(default=None, max_length=100, description="the track of the colleague you answer")
+    reply: str = Field(default="", max_length=600, description="what you take from it, doubt or ask")
+    proposal: str = Field(min_length=1, max_length=700, description="the next experiment you would run")
+    papers: PaperIds = Field(default_factory=list, description="ids of the papers behind it, if any")
+    search: str | None = Field(
+        default=None, max_length=100, description="a search of papers you need, in general words, or null"
+    )
+
+
 class StoppedTrack(Strict):
     track: TrackName
     reason: str = Field(max_length=1000)

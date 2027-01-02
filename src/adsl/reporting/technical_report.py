@@ -389,6 +389,13 @@ def _learned(state: InvestigationState, say: Say) -> list[str]:
         for c in state.consultations
         if c.answer
     ]
+    if state.talk:
+        last = [n for n in state.talk if n.round == state.talk[-1].round]
+        text = say(
+            f"Los investigadores conversaron {len(state.talk)} veces; en la última ronda propusieron",
+            f"The researchers spoke {len(state.talk)} times; in the last round they proposed",
+        )
+        helped.append(f"**{text}:** " + "; ".join(f"{n.track}: {n.proposal}" for n in last))
     parts.append(_bullets(dropped + helped + guidance))
     return [p for p in parts if p]
 

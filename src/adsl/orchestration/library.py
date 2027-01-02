@@ -42,7 +42,7 @@ class LibraryFlow:
             state.library = state.library or Library()
             state.library.papers = [p.model_copy(update={"excerpt": ""}) for p in state.library.papers]
             state.library.problems.append(redact(f"{exc.kind}: {exc}", 300))
-            return Stage.DESIGN, f"no theoretical basis: {exc.kind}"
+            return self.after(state), f"no theoretical basis: {exc.kind}"
 
     def _ask_searches(self, state: InvestigationState) -> tuple[Stage, str]:
         private = [*self._private_names(state)]
@@ -60,6 +60,18 @@ class LibraryFlow:
         return self._wait(state)
 
     @staticmethod
+    def after(state: InvestigationState) -> Stage:
+        """Back to whoever asked: the plan, or the review of a round."""
+        return Stage.EXPERT if state.library and state.library.asked_in is not None else Stage.DESIGN
+
+    def ask_more(self, state: InvestigationState, queries: list[str], current: int) -> tuple[Stage, str]:
+        """Searches that the researchers asked for after a round. They wait for a person, like the first."""
+        library = state.library
+        library.queries, library.asked_in = queries, current
+        library.approved_at = library.searched_at = None
+        return self._wait(state)
+
+    @staticmethod
     def _wait(state: InvestigationState) -> tuple[Stage, str]:
         shown = "; ".join(state.library.queries)
         if state.offline:  # nothing leaves this machine
@@ -73,11 +85,16 @@ class LibraryFlow:
             return self._wait(state)
         find = search.demo_papers if state.offline else search.find_papers
         space = min(MAX_PAPER_CHARS, int(self.engine.profile.data_policy.max_prompt_chars * 0.6))
-        library.papers, library.problems = find(library.queries, space)
+        found, library.problems = find(library.queries, space)
+        known = {p.title.lower() for p in library.papers}
+        new = [p for p in found if p.title.lower() not in known]
+        if known:  # their ids go on after those of the first search
+            new = [p.model_copy(update={"id": f"paper-{n}"}) for n, p in enumerate(new, len(known) + 1)]
+        library.papers += new
         library.searched_at = datetime.now(UTC)
-        if not library.papers:
-            return Stage.DESIGN, "no papers were found"
-        return Stage.LIBRARY, f"{len(library.papers)} papers found"
+        if not new:
+            return self.after(state), "no papers were found"
+        return Stage.LIBRARY, f"{len(new)} papers found"
 
     def _summarize(self, state: InvestigationState) -> tuple[Stage, str]:
         library = state.library
@@ -87,8 +104,13 @@ class LibraryFlow:
             return self.citation_problems(state, cited)
 
         hidden = {"url", "arxiv_id", "full_text"}
-        papers = [p.model_dump(exclude=hidden, exclude_defaults=True) for p in library.papers]
+        new = library.papers[library.summarized :]
+        papers = [p.model_dump(exclude=hidden, exclude_defaults=True) for p in new]
         sections = [self.engine._request_section(state), Section("metadata", "papers", papers)]
+        if library.asked_in is not None:
+            asked = {"searches_of_the_researchers": library.queries}
+            asked |= {"earlier_review": library.review.model_dump()} if library.review else {}
+            sections.append(Section("metadata", "what_was_asked", asked))
         library.review = self.engine._gateway.ask(
             "papers", prompts.PAPERS, sections, PaperReview, problems=problems
         )
@@ -96,7 +118,8 @@ class LibraryFlow:
         library.papers = [
             p.model_copy(update={"full_text": bool(p.excerpt), "excerpt": ""}) for p in library.papers
         ]
-        return Stage.DESIGN, f"theoretical basis: {len(library.review.findings)} finding(s)"
+        library.summarized = len(library.papers)
+        return self.after(state), f"theoretical basis: {len(library.review.findings)} finding(s)"
 
     @staticmethod
     def citation_problems(state: InvestigationState, cited: list[str]) -> list[str]:

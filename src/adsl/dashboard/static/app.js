@@ -936,6 +936,19 @@ function consultationsPanel(rows) {
       : el("p", {}, "No usable answer."))));
 }
 
+function talkPanel(notes) {
+  const rounds = [...new Set(notes.map((n) => n.round))].reverse();
+  return panel("What the researchers told each other", rounds.map((round, k) =>
+    el("details", { open: k === 0 }, el("summary", { "data-focus": `talk-${round}` }, `Round ${round}`),
+      notes.filter((n) => n.round === round).map((n) => el("div", { class: "decision" },
+        el("h4", {}, n.track), el("p", {}, n.finding),
+        n.reply && el("p", {}, el("strong", {}, n.to ? `To ${n.to}: ` : "To all: "), n.reply),
+        el("p", {}, el("strong", {}, "Lesson: "), n.lesson),
+        el("p", {}, el("strong", {}, "Proposes: "), n.proposal),
+        n.papers.length > 0 && el("p", { class: "muted" }, `Papers: ${n.papers.join(", ")}`),
+        n.search && el("p", { class: "muted" }, `Asks for papers: ${n.search}`))))));
+}
+
 function links(l) {
   return panel("Records",
     l.report ? el("p", {}, el("a", { href: `/report/${l.id}`, target: "_blank", rel: "noreferrer",
@@ -1040,6 +1053,7 @@ function renderDetail(d) {
     d.reviews.length > 0 && item("reviews", { reviews: d.reviews, tracks: d.chart.tracks }, reviewsPanel),
     s.competition && item("competition", s.competition, competitionPanel),
     s.features && item("features", s.features, featuresPanel),
+    d.talk.length > 0 && item("talk", d.talk, talkPanel),
     d.consultations.length > 0 && item("consultations", d.consultations, consultationsPanel),
     d.sweep && item("sweep", d.sweep, leaderboard),
     ...cards(d).map((it) =>

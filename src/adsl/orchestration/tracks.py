@@ -140,6 +140,8 @@ class TrackFlow:
                 or self.engine._remaining() <= 0
             ):
                 return self._without_expert(state)
+            if papers := self.engine.talk.step(state, current):
+                return papers
             try:
                 answer = self._ask_expert(state, current)
             except PromptTooLong:  # what was measured is still good
@@ -331,6 +333,7 @@ class TrackFlow:
             ),
             engine._history_section(state, holdout=False),
             self.reviews_section(state),
+            *engine.talk.section(state, current),
             *self.failures_section(state),
             *self.context(state),
         ]

@@ -1,5 +1,6 @@
 import copy
 import json
+import threading
 import time
 
 import pytest
@@ -10,6 +11,7 @@ from adsl.config import load_lab
 from adsl.contracts.investigation import InvestigationRequest, Status
 from adsl.contracts.llm import ExperimentDesign
 from adsl.dashboard import data
+from adsl.execution.runner import JobRunner
 from adsl.llm.base import QuotaExhausted
 from adsl.llm.fake import DEMO_REPLIES, FakeBackend
 from adsl.orchestration.engine import Engine, RequestError
@@ -112,6 +114,27 @@ def test_jobs_of_a_round_overlap(go):
     state = go({"plan": [plan(step("A", **WEAK), step("B", **STRONG))], "expert": [FINISH]}, max_rounds=1)
     a, b = (i.result for i in state.iterations[:2])
     assert max(a.started_at, b.started_at) < min(a.finished_at, b.finished_at)
+
+
+def test_a_job_waits_for_the_memory_that_another_one_uses(go, monkeypatch):
+    running, most = [], []
+    run = Engine._run_job
+
+    def counted(self, *args, **kwargs):
+        running.append(1)
+        most.append(len(running))
+        try:
+            return run(self, *args, **kwargs)
+        finally:
+            running.pop()
+
+    monkeypatch.setattr(Engine, "_run_job", counted)
+    # Little memory for whoever hands out the jobs, enough for a job that is alone.
+    alone = threading.main_thread()
+    monkeypatch.setattr(JobRunner, "enough_memory", lambda self: threading.current_thread() is not alone)
+    steps = (step("A", **WEAK), step("B", **STRONG), step("C", **(WEAK | {"n_estimators": 7})))
+    state = go({"plan": [plan(*steps)], "expert": [FINISH]}, max_rounds=1, consult=False)
+    assert [i.result.status for i in state.iterations] == ["succeeded"] * 3 and max(most) == 1
 
 
 def test_a_person_can_redirect_the_plan_and_the_expert(go, tracked_lab):

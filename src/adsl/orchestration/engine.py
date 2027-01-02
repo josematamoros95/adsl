@@ -61,6 +61,7 @@ from adsl.orchestration.lock import investigation_lock
 from adsl.orchestration.memory import MAX_INVESTIGATIONS, join, recall
 from adsl.orchestration.queue import Queue
 from adsl.orchestration.store import Store, holdout_uses
+from adsl.orchestration.talk import TalkFlow
 from adsl.orchestration.tracks import TrackFlow, without_repeating
 from adsl.redaction import redact
 from adsl.reporting.technical_report import write_report
@@ -98,6 +99,7 @@ class Engine:
         self.runner = JobRunner(self.registry, lab.execution, self.profile.data_roots)
         self.tracker = Tracker(lab)
         self.tracks = TrackFlow(self)
+        self.talk = TalkFlow(self)
         self.library = LibraryFlow(self)
         self.explore = ExploreFlow(self)
         self.features = FeatureFlow(self)
@@ -178,7 +180,7 @@ class Engine:
             message = "approved by the user"
             if not papers:
                 state.library.problems.append("the person declined the search")
-                state.stage, message = Stage.DESIGN, "the user declined the search of papers"
+                state.stage, message = LibraryFlow.after(state), "the user declined the search of papers"
             elif note:
                 self._take_note(state, note)
                 message = f"the user asked for changes: {redact(note, 400)}"
@@ -193,7 +195,9 @@ class Engine:
     @staticmethod
     def _take_note(state: InvestigationState, note: str) -> None:
         state.notes.append(note)
-        if state.stage is Stage.LIBRARY:
+        if state.stage is Stage.LIBRARY and state.library.asked_in is not None:
+            state.stage = LibraryFlow.after(state)  # the note guides the expert, without that search
+        elif state.stage is Stage.LIBRARY:
             state.library = None  # nothing was searched yet: write the searches again
         elif state.stage is Stage.APPROVAL:
             # Nothing has run yet: plan again, the features too, because they were approved together.
@@ -504,6 +508,8 @@ class Engine:
         try:
             while waiting or running:
                 while waiting and len(running) < width:
+                    if running and not self.runner.enough_memory():
+                        break  # alone it would be refused; here one that ends makes room
                     iteration = waiting.popleft()
                     iteration.started_at = datetime.now(UTC)
                     folder = f"iteration-{iteration.number:02d}"

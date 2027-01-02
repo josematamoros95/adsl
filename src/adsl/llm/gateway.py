@@ -233,9 +233,22 @@ class Gateway:
 ROOM_TO_REPAIR = 0.15  # of the longest prompt
 KEPT_COLUMNS = 10  # a table is never told with fewer
 KEPT_SUMMARIES = 3  # of the latest experiments
+# What explains a section but is not its substance: what the researchers reply, why each feature was planned.
+ASIDES = (
+    ("researchers_talk", ("reply", "to")),
+    ("feature_plan", ("reason", "summary")),
+    ("researchers_talk", ("finding", "papers")),
+    ("feature_plan", ("hypothesis",)),
+)
 BARE = ("iteration", "track", "round", "parameters", "metrics", "decision")  # of an old one, at the worst
 # Lists with the most important first, and how many always stay.
 DETAILS = (("where_the_best_fails", "worst_series", 2), ("table", "relations_with_the_target", 8))
+
+
+def _without(data: Any, names: tuple[str, ...]) -> Any:
+    if isinstance(data, dict):
+        return {k: _without(v, names) for k, v in data.items() if k not in names}
+    return [_without(v, names) for v in data] if isinstance(data, list) else data
 
 
 def _shorter(sections: list[Section]) -> list[Section] | None:
@@ -245,7 +258,8 @@ def _shorter(sections: list[Section]) -> list[Section] | None:
     line of cycles must not end when its memory no longer fits. Then the written summary and the checks of the
     oldest experiments of this one, whose parameters and metrics stay, and half of the long lists of details.
     Then the description of half of the columns of a wide table, which keep their names, and half of those
-    names. What was found in them stays. Then the summary of every experiment but the latest and, at last, the
+    names. What was found in them stays. Then what the researchers reply and the reasons of the feature plan,
+    never the lessons or the steps; the summary of every experiment but the latest and, at last, the
     hypothesis and the inputs that the oldest ones relied on.
     """
 
@@ -288,6 +302,10 @@ def _shorter(sections: list[Section]) -> list[Section] | None:
         keep = len(others) // 2
         left = data.get("columns_not_listed", 0) + len(others) - keep
         return replaced(number, data | {"other_columns": others[:keep], "columns_not_listed": left})
+    for title, names in ASIDES:
+        for n, section in enumerate(sections):
+            if section.title == title and (less := _without(section.data, names)) != section.data:
+                return replaced(n, less)
     if shorter := without_summary(1):
         return shorter
     number, data = held.get("experiments", (0, {}))

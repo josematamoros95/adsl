@@ -102,6 +102,15 @@ DEMO_REPLIES: dict[str, list[dict]] = {
             "parameters": {"n_samples": 1000, "n_estimators": 30, "max_depth": 3, "learning_rate": 0.05},
         }
     ],
+    "discuss": [
+        {
+            "finding": "Canned offline note: my model underfits.",
+            "lesson": "Canned: capacity matters here.",
+            "reply": "Canned: I doubt that fewer trees are enough.",
+            "proposal": "Canned: try more capacity.",
+            "search": "ensemble capacity underfitting",
+        }
+    ],
     "expert": [
         {
             "summary": "Canned offline review: every track underfits.",
