@@ -31,8 +31,8 @@ $check = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-
 $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
 $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $env:ADSL_TASK -Action $do -Trigger $when, $check -Principal $who -Settings $how `
-  -Description 'Autonomous Data Science Lab: page and worker' -Force | Out-Null
+Register-ScheduledTask -TaskName $env:ADSL_TASK -Action $do -Trigger $when, $check -Principal $who `
+  -Settings $how -Description 'Autonomous Data Science Lab: page and worker' -Force | Out-Null
 """
 _SHOW = """
 $task = Get-ScheduledTask -TaskName $env:ADSL_TASK -ErrorAction SilentlyContinue
@@ -42,9 +42,13 @@ if ($task) {
   } | ConvertTo-Json -Compress
 }
 """
-_START = "Enable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Start-ScheduledTask -TaskName $env:ADSL_TASK"
+_START = (
+    "Enable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Start-ScheduledTask -TaskName $env:ADSL_TASK"
+)
 # Disabled, or the next check would open it again.
-_STOP = "Disable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Stop-ScheduledTask -TaskName $env:ADSL_TASK"
+_STOP = (
+    "Disable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Stop-ScheduledTask -TaskName $env:ADSL_TASK"
+)
 _REMOVE = "Unregister-ScheduledTask -TaskName $env:ADSL_TASK -Confirm:$false"
 
 
