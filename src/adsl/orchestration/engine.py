@@ -839,11 +839,12 @@ class Engine:
         history = [
             {
                 "iteration": i.number,
-                **({"track": i.track, "round": i.round, "final": i.final} if i.track else {}),
+                **({"track": i.track, "round": i.round} if i.track else {}),
+                **({"final": True} if i.final else {}),
                 "hypothesis": i.design.hypothesis,
                 "parameters": i.result.parameters,
                 "status": i.result.status,
-                "error_kind": i.result.error_kind,
+                **({"error_kind": i.result.error_kind} if i.result.error_kind else {}),
                 "metrics": {k: float(f"{v:.5g}") for k, v in i.result.metrics.items() if k not in hidden},
                 "summary": i.result.summary,
                 "decision": i.evaluation.decision,

@@ -371,6 +371,9 @@ def kaggle(
     explore: Annotated[
         bool, typer.Option("--team", help="Three researchers study the EDA first (4 more calls).")
     ] = False,
+    papers: Annotated[
+        bool, typer.Option("--papers", help="Search published papers first (2 more calls); it waits for you.")
+    ] = False,
     max_calls: Annotated[int, typer.Option(help="Model calls at most; models.yaml has its own cap.")] = 15,
     max_minutes: Annotated[float, typer.Option()] = 240,
     project: Annotated[str | None, typer.Option(help="Learn within this project.")] = None,
@@ -378,7 +381,8 @@ def kaggle(
 ) -> None:
     """Solve a competition alone, from its CSV files to a submission file. You upload it.
 
-    It does not stop for approvals: starting it approves the plan. Models see names of tables and columns,
+    It does not stop for approvals: starting it approves the plan. Only the searches of --papers wait for
+    yours, because they leave this machine. Models see names of tables and columns,
     counts and metrics, never rows.
     """
     from adsl.jobs.competition import files_problem
@@ -402,6 +406,7 @@ def kaggle(
             tracks=tracks,
             max_rounds=rounds,
             explore=explore,
+            papers=papers,
             max_llm_calls=max_calls,
             max_runtime_minutes=max_minutes,
             project=project,

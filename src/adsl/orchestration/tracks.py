@@ -508,14 +508,18 @@ class TrackFlow:
 
 
 def without_repeating(records: list[dict], name: str) -> dict:
-    """Records with `parameters`: what is the same in all of them is said once, and equal ones too."""
+    """Records with `parameters` and `metrics`: what is the same in all is said once, and equal ones too."""
     records = [r for n, r in enumerate(records) if r not in records[:n]]
     if len(records) < 2:
         return {name: records}
-    given = [r["parameters"] for r in records]
-    same = {k: v for k, v in given[0].items() if all(k in one and one[k] == v for one in given)}
-    short = [r | {"parameters": {k: v for k, v in r["parameters"].items() if k not in same}} for r in records]
-    return {f"parameters_of_all_{name}": same, name: short}
+    told = {}
+    for part in ("parameters", "metrics"):
+        given = [r.get(part) or {} for r in records]
+        same = {k: v for k, v in given[0].items() if all(k in one and one[k] == v for one in given)}
+        if same:
+            told[f"{part}_of_all_{name}"] = same
+            records = [r | {part: {k: v for k, v in r[part].items() if k not in same}} for r in records]
+    return told | {name: records}
 
 
 def best_iteration(among: list[Iteration], job_type: JobType, design: ExperimentDesign) -> Iteration:

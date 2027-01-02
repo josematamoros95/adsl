@@ -10,13 +10,14 @@ from typer.testing import CliRunner
 
 from adsl.cli import app
 from adsl.config import new_profile
-from adsl.contracts.investigation import InvestigationRequest, Stage, Status
+from adsl.contracts.investigation import InvestigationRequest, Paper, Stage, Status
 from adsl.contracts.llm import JoinPlan
 from adsl.dashboard import data
 from adsl.execution.job_types import JobContext
 from adsl.jobs import _tabular_features as build
 from adsl.jobs import competition as jobs
 from adsl.jobs import table_profile, tabular_regression
+from adsl.library import search
 from adsl.llm.base import PromptTooLong
 from adsl.llm.fake import FakeBackend
 from adsl.orchestration.competition import join_problems
@@ -443,6 +444,20 @@ def test_the_best_is_confirmed_when_the_review_does_not_fit(compete):
     )
 
 
+def test_the_searches_of_a_competition_wait_and_the_rest_does_not(compete, monkeypatch):
+    monkeypatch.setattr(FakeBackend, "name", "scripted")  # offline runs search nothing
+    monkeypatch.setattr(
+        search,
+        "find_papers",
+        lambda queries, space: ([Paper(id="paper-1", title="Loads", authors="A", abstract="A", url="u")], []),
+    )
+    state = compete(papers=True)
+    assert state.status is Status.AWAITING_APPROVAL and state.stage is Stage.LIBRARY
+    assert state.competition.prepared and not state.library.papers and not state.iterations
+    done = compete.engine.approve(str(state.request.investigation_id))
+    assert done.status is Status.ACCEPTED and done.library.papers and done.competition.submission
+
+
 def test_what_a_competition_does_not_take(compete, made):
     with pytest.raises(RequestError, match="cycles"):
         compete(cycles=2)
@@ -455,6 +470,7 @@ def test_the_command_checks_the_folder_and_keeps_one_profile_for_it(home, made, 
     asked = ["--target", "reading", "--metric", "rmsle", "--queue"]
     runner = CliRunner()
     (tmp_path / "empty").mkdir()
+    assert "--papers" in runner.invoke(app, ["kaggle", "--help"], env={"COLUMNS": "200"}).output
     result = runner.invoke(app, ["kaggle", str(tmp_path / "empty"), *asked])
     assert result.exit_code == 1 and "exactly one file for train.csv" in result.output
     for _ in range(2):

@@ -7,6 +7,8 @@ from itertools import combinations
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.model_selection import KFold, cross_val_predict
 
 from adsl.contracts.llm import DataQuestion
 from adsl.execution.job_types import JobContext, JobOutput
@@ -23,6 +25,7 @@ MAX_GROUPS = 8  # of an answer
 RUN = 24  # rows with the same value that count as a flat run
 LATE = 0.25  # of the training period, its end: what changes inside training is told by comparing it
 PARTS = ("first_three_quarters_of_training", "last_quarter_of_training")
+TREND_ROWS = 20_000  # evenly spaced, for the models that look for a trend
 MEASURED_ON = "training rows only; validation and holdout were not looked at"
 
 
@@ -161,8 +164,12 @@ def _moved(x: pd.DataFrame, train: np.ndarray) -> dict[str, float]:
     return {name: _round(v) for name, v in shift[shift.abs().sort_values(ascending=False).index][:10].items()}
 
 
-def _trend(y: pd.Series, times: pd.Series, dates: dict, series: np.ndarray) -> dict[str, float | None]:
-    """Whether the target goes up or down as days go by, also within a series, month and hour."""
+def _trend(x: pd.DataFrame, y: pd.Series, times: pd.Series, dates: dict, series: np.ndarray) -> dict:
+    """Whether the target goes up or down as days go by, also within a series, month and hour.
+
+    Other inputs often hide it, so it is also looked for in what they leave unexplained. The month stays out
+    of them: in less than a year it is the same as the days.
+    """
     days = pd.Series(build.calendar(times, (build.ELAPSED,))[f"calendar {build.ELAPSED}"], index=y.index)
     alike = [series, dates["calendar month"], dates["calendar hour"]]
     inside = [v - v.groupby(alike).transform("mean") for v in (y, days)]
@@ -170,7 +177,25 @@ def _trend(y: pd.Series, times: pd.Series, dates: dict, series: np.ndarray) -> d
     def correlation(a: pd.Series, b: pd.Series) -> float | None:
         return _round(a.corr(b)) if min(a.std(), b.std()) > 1e-9 else None
 
-    return {"overall": correlation(y, days), "same_series_month_and_hour": correlation(*inside)}
+    some = np.unique(np.linspace(0, len(y) - 1, min(len(y), TREND_ROWS)).astype(int))
+    known = x.assign(series=series, hour=dates["calendar hour"], weekday=dates["calendar weekday"]).iloc[some]
+    goal, gone = y.iloc[some], days.iloc[some]
+
+    def errors(inputs: pd.DataFrame) -> pd.Series:
+        """Of rows that the model did not see, all of them of training."""
+        model = HistGradientBoostingRegressor(max_iter=60, early_stopping=False, random_state=0)
+        folds = KFold(3, shuffle=True, random_state=0)
+        return goal - cross_val_predict(model, inputs.to_numpy("float64"), goal, cv=folds)
+
+    left = errors(known)
+    return {
+        "overall": correlation(y, days),
+        "same_series_month_and_hour": correlation(*inside),
+        "beyond_other_inputs": correlation(left, gone),
+        "rmse_without_and_with_days": [
+            _round((e**2).mean() ** 0.5) for e in (left, errors(known.assign(days=gone)))
+        ],
+    }
 
 
 def group_codes(name: str, table: pd.DataFrame, dates: dict) -> tuple[np.ndarray, list[str]]:
@@ -394,7 +419,7 @@ def measure(ctx: JobContext) -> JobOutput:
             "rmse": _round(y.std(ddof=0)),
             "mae": _round((y - y.mean()).abs().mean()),
         },
-        "correlation_of_the_target_with_elapsed_days": _trend(y, times, dates, series) if dated else None,
+        "correlation_of_the_target_with_elapsed_days": _trend(x, y, times, dates, series) if dated else None,
         "relations_with_the_target": _relations(x, y, series, table[few], several),
     }
     if several:

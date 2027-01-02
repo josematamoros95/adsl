@@ -90,7 +90,8 @@ class CompetitionFlow:
         done = work.prepared
         data = {
             "metric": asked.metric,
-            "fixed_by_the_competition": self.judged_by(state),
+            # the librarian comes before the EDA, which measures the default goal
+            "fixed_by_the_competition": self.judged_by(state) if state.exploration else None,
             "the_criterion_is": "only a minimum: the aim is the lowest error, so use the rounds left while "
             "they still improve it",
             "rows": done["rows"],

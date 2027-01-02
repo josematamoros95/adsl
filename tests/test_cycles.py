@@ -173,6 +173,21 @@ def test_what_is_repeated_is_said_once():
     assert without_repeating(records[:1], "experiments") == {"experiments": records[:1]}
 
 
+def test_the_oldest_experiments_keep_their_numbers_when_nothing_else_can_go(team):  # noqa: F811
+    hopeless(team)
+    gateway = team.engine._gateway
+    one = {"hypothesis": "h" * 300, "summary": "s" * 300, "relies_on": {"x": 1.0}, "decision": "rejected"}
+    tried = [one | {"iteration": n, "parameters": {"p": n}, "metrics": {"r2": n}} for n in range(24)]
+    history = Section("metrics", "experiments", {"iterations": tried})
+    gateway.policy = gateway.policy.model_copy(update={"max_prompt_chars": 8_000})
+    prompt = gateway._render("I", [history], Focus)
+    left = json.loads(prompt.split("<context>")[1].split("</context>")[0])["experiments"]["iterations"]
+    assert [i["metrics"]["r2"] for i in left] == list(range(24)) and [i["parameters"]["p"] for i in left][
+        0
+    ] == 0
+    assert "hypothesis" not in left[0] and left[-1] == tried[-1]
+
+
 def test_a_long_memory_is_shortened_instead_of_stopping_the_work(team):  # noqa: F811
     state = hopeless(team)
     gateway = team.engine._gateway

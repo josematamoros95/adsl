@@ -340,3 +340,21 @@ def test_the_eda_tells_a_trend_from_a_season(measure):
         found[name] = facts["correlation_of_the_target_with_elapsed_days"]
     assert abs(found["season"]["same_series_month_and_hour"]) < 0.2
     assert found["trend"]["same_series_month_and_hour"] > 0.7
+
+
+def test_the_eda_finds_a_trend_that_another_input_hides(measure):
+    rng = np.random.default_rng(0)
+    times = pd.Series(pd.date_range("2025-01-01", periods=3000, freq="2h"))
+    size = rng.normal(0, 10, len(times))
+    found = {}
+    for name, slope in (("still", 0), ("moving", 0.01)):
+        y = size + slope * (times - times[0]).dt.days + rng.normal(0, 0.1, len(times))
+        facts = json.loads(
+            measure(pd.DataFrame({"time": times, "size": size, "y": y}), target="y", time_column="time")
+        )
+        found[name] = facts["correlation_of_the_target_with_elapsed_days"]
+    left = "beyond_other_inputs"
+    assert abs(found["moving"]["overall"]) < 0.15 < 0.25 < found["moving"][left]
+    assert abs(found["still"][left]) < 0.1
+    better = {k: v["rmse_without_and_with_days"] for k, v in found.items()}
+    assert better["moving"][1] < 0.9 * better["moving"][0] and better["still"][1] > 0.9 * better["still"][0]

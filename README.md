@@ -578,7 +578,8 @@ What is different from a normal investigation:
 - Starting the command approves the plan. Criteria stay frozen, the holdout stays hidden, and the limits of calls,
   memory and time stay the same.
 - The team decides which parts of the date to use. The EDA tells it whether the target goes up or down with the
-  days gone by, also among rows of the same series, month and hour; `elapsed_days` lets a model follow that.
+  days gone by, also among rows of the same series, month and hour, and in what the other inputs leave unexplained;
+  `elapsed_days` lets a model follow that.
 - A model may use `history`, the usual level of the target in a group. It is learned from training rows only.
 - When the test rows cover seasons that the end of training does not show, validation and the holdout are whole weeks
   spread over training (`split: weeks`). The model also learns from later weeks, so the local error may be optimistic.
@@ -587,7 +588,8 @@ What is different from a normal investigation:
 
 It works for numeric targets judged by `rmsle`, `rmse` or `mae`. The first run creates the profile `kaggle-<folder>`,
 which lets models see names of tables and columns, and metrics. `--team` adds the three researchers, and `--queue`
-leaves the run for `adsl work`.
+leaves the run for `adsl work`. `--papers` adds the librarian: it is the only thing that stops a competition, until you
+approve its searches on the page or with `adsl approve <id>`.
 
 ## Kinds of data
 
