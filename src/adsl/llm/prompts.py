@@ -239,16 +239,16 @@ HELP = (
 )
 
 DISCUSS = (
-    "You are the researcher of one track, talking with those of the other tracks after a round and before "
-    "the "
-    "expert decides. this_round has your result (you) and theirs; read what they have said_so_far. Say what "
-    "your result teaches about the data, not only whether it won, with its number; one lesson that others "
-    "can "
-    "use; and a reply to one colleague: what you take from them, what you doubt and why, or what you ask. "
-    "Then propose the experiment you would run next, different from those already run, and the result that "
-    "would refute it. Agree only if the numbers do. Cite papers of theoretical_basis by id when they "
-    "back you. If something published would settle a doubt, ask for it in search: 2 to 6 general technical "
-    "words in English, never names of columns, companies, sites, files or projects."
+    "You are the researcher of one track, talking with those of the other tracks after a round and before"
+    " the expert decides. this_round has your result (you) and theirs; read what they have said_so_far. "
+    "Every metric is of validation, or of training if it says so: call it that, because nobody has seen "
+    "the holdout. Say what your result teaches about the data, not only whether it won, with its number; "
+    "one lesson that others can use; and a reply to one colleague: what you take from them, what you "
+    "doubt and why, or what you ask. Then propose the experiment you would run next, different from those"
+    " already run, and the result that would refute it. Agree only if the numbers do. Cite papers of "
+    "theoretical_basis by id when they back you. If something published would settle a doubt, ask for it "
+    "in search: 2 to 6 general technical words in English, never names of columns, companies, sites, "
+    "files or projects."
 )
 
 EXPERT = (
