@@ -25,11 +25,13 @@ $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $do = New-ScheduledTaskAction -Execute $env:ADSL_EXE -Argument $env:ADSL_ARGS -WorkingDirectory $env:ADSL_DIR
 $when = New-ScheduledTaskTrigger -AtLogOn -User $me
 $when.Delay = 'PT30S'
+# Windows only retries a task that could not start. This one opens the lab again if its process died; while it
+# is alive, IgnoreNew makes it do nothing.
+$check = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $who = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
 $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew `
-  -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName $env:ADSL_TASK -Action $do -Trigger $when -Principal $who -Settings $how `
+  -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName $env:ADSL_TASK -Action $do -Trigger $when, $check -Principal $who -Settings $how `
   -Description 'Autonomous Data Science Lab: page and worker' -Force | Out-Null
 """
 _SHOW = """
@@ -40,8 +42,9 @@ if ($task) {
   } | ConvertTo-Json -Compress
 }
 """
-_START = "Start-ScheduledTask -TaskName $env:ADSL_TASK"
-_STOP = "Stop-ScheduledTask -TaskName $env:ADSL_TASK"
+_START = "Enable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Start-ScheduledTask -TaskName $env:ADSL_TASK"
+# Disabled, or the next check would open it again.
+_STOP = "Disable-ScheduledTask -TaskName $env:ADSL_TASK | Out-Null; Stop-ScheduledTask -TaskName $env:ADSL_TASK"
 _REMOVE = "Unregister-ScheduledTask -TaskName $env:ADSL_TASK -Confirm:$false"
 
 
@@ -101,7 +104,7 @@ def start() -> None:
 
 
 def stop(home: Path, patience: float = 20) -> None:
-    """What was running is not lost: it goes on at the next start."""
+    """Until the next start, also after signing in again. What was running goes on then."""
     from adsl.orchestration.lock import held
 
     _needed()

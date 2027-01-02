@@ -434,14 +434,14 @@ joins the queue, ahead of new requests. `adsl queue --cancel <n>` removes a pend
 ```powershell
 adsl service install      # a scheduled task, ADSL: starts now and 30 seconds after you sign in
 adsl service status       # whether it, its worker and its page are alive, and where its log is
-adsl service stop         # pauses it: what was running goes on at the next start
+adsl service stop         # closes it until you start it; what was running goes on then
 adsl service start
 adsl service remove
 ```
 
 It needs no administrator. It is a task of yours and not a Windows service, because a service runs with another
-account, without your Claude login; so it is closed while you are signed out. It restarts up to three times if it
-fails. While something runs, the computer does not sleep by itself, also on battery; closing the lid or running
+account, without your Claude login; so it is closed while you are signed out. If
+it dies, Windows opens it again within five minutes. While something runs, the computer does not sleep by itself, also on battery; closing the lid or running
 out of battery still stops it. With an empty queue it makes no model call. The task belongs to one folder (the
 one in `ADSL_HOME`) and uses the environment that installed it: for a lab that does not change while you edit
 the code, install ADSL there without `-e`.
