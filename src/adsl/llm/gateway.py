@@ -22,8 +22,10 @@ from adsl.llm.base import (
     InvalidOutput,
     LLMBackend,
     LLMError,
+    NightUsedUp,
     PromptTooLong,
     QuotaExhausted,
+    StopRun,
     TransientError,
 )
 from adsl.llm.claude_cli import ClaudeCliBackend, is_quota_message
@@ -67,6 +69,7 @@ class Gateway:
         call_budget: int,
         remaining_seconds: Callable[[], float],
         language: str = "es",
+        wait: Callable[[StopRun, int], None] | None = None,
     ) -> None:
         self.system = SYSTEM.format(language=LANGUAGES[language])
         self.config = config
@@ -76,6 +79,7 @@ class Gateway:
         self.investigation_id = investigation_id
         self.call_budget = min(call_budget, config.quota.max_calls_per_investigation)
         self.remaining_seconds = remaining_seconds
+        self._wait = wait  # until the quota is back; None: the run stops
         self._quota_exhausted = False
 
     def check_ready(self) -> None:
@@ -84,7 +88,8 @@ class Gateway:
         self.backend.check_ready()
 
     def remaining_calls(self) -> int:
-        return self.ledger.remaining_calls(self.investigation_id, self.call_budget, self.backend.name)
+        left = self.ledger.budget_left if self._wait else self.ledger.remaining_calls
+        return left(self.investigation_id, self.call_budget, self.backend.name)
 
     def ask(
         self,
@@ -146,19 +151,39 @@ class Gateway:
     def _validated(self, stage, alias, reason, prompt, output: type[T], problems) -> T:
         attempt = prompt
         for repair in range(self.config.max_repair_attempts + 1):
-            text = self._call(stage, alias, reason if not repair else f"{reason}; repair", attempt)
-            try:
-                answer = output.model_validate_json(_strip_fence(text))
+            told = reason if not repair else f"{reason}; repair"
+            text, answer, found = self._patiently(stage, alias, told, attempt, output)
+            if answer is not None:
                 found = problems(answer)
-            except ValidationError as exc:
-                if is_quota_message(text) and len(text) < 500:
-                    self._quota_exhausted = True
-                    raise QuotaExhausted(redact(text, 300)) from None
-                found = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:10]]
             if not found:
                 return answer
             attempt = f"{prompt}\n\n{REPAIR}\nProblems: {json.dumps(found)}\nPrevious reply: {redact(text)}"
         raise InvalidOutput(redact(f"{stage}: {'; '.join(found)}", 500))
+
+    def _patiently(self, *call) -> tuple[str, Any, list[str]]:
+        """Ask until the quota allows an answer, if this run may wait for it."""
+        refused = 0
+        while True:
+            try:
+                return self._reply(*call)
+            except (NightUsedUp, QuotaExhausted) as exc:
+                if self._wait is None:
+                    raise
+                refused += isinstance(exc, QuotaExhausted)
+                self._wait(exc, refused)
+                self._quota_exhausted = False
+
+    def _reply(
+        self, stage: str, alias: Alias, reason: str, prompt: str, output: type[T]
+    ) -> tuple[str, T | None, list[str]]:
+        text = self._call(stage, alias, reason, prompt)
+        try:
+            return text, output.model_validate_json(_strip_fence(text)), []
+        except ValidationError as exc:
+            if is_quota_message(text) and len(text) < 500:
+                self._quota_exhausted = True
+                raise QuotaExhausted(redact(text, 300)) from None
+            return text, None, [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()[:10]]
 
     def _call(self, stage: str, alias: Alias, reason: str, prompt: str) -> str:
         self._check_prompt(prompt)

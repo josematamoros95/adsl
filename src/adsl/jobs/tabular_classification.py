@@ -171,9 +171,14 @@ def specs() -> dict[str, MetricSpec]:
     names = {"accuracy": "maximize", "balanced_accuracy": "maximize", "macro_f1": "maximize"}
     for name, direction in (names | {"log_loss": "minimize"}).items():
         found[name] = MetricSpec(
-            direction, baseline=f"baseline_{name}", holdout=f"holdout_{name}", train=f"train_{name}"
+            direction,
+            baseline=f"baseline_{name}",
+            holdout=f"holdout_{name}",
+            train=f"train_{name}",
+            holdout_baseline=f"holdout_baseline_{name}",
         )
-        found |= {f"{kind}_{name}": MetricSpec(direction) for kind in ("baseline", "train", "holdout")}
+        kinds = ("baseline", "train", "holdout", "holdout_baseline")
+        found |= {f"{kind}_{name}": MetricSpec(direction) for kind in kinds}
     return found
 
 

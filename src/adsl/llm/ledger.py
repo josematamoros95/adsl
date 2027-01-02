@@ -7,11 +7,12 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from datetime import time as time_of_day
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from adsl.config import Quota
-from adsl.llm.base import CapReached
+from adsl.llm.base import CapReached, NightUsedUp
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS llm_calls (
@@ -48,6 +49,14 @@ def night_of(moment: datetime, timezone: str) -> str:
     """Date on which the night began. Noon to noon, so that midnight does not reset the caps."""
     zone = None if timezone == "local" else ZoneInfo(timezone)
     return (moment.astimezone(zone) - timedelta(hours=12)).date().isoformat()
+
+
+def next_night(moment: datetime, timezone: str) -> datetime:
+    """The next noon, when the caps start again."""
+    zone = None if timezone == "local" else ZoneInfo(timezone)
+    day = (moment.astimezone(zone) + timedelta(hours=12)).date()
+    noon = datetime.combine(day, time_of_day(12))
+    return (noon.replace(tzinfo=zone) if zone else noon).astimezone(UTC)
 
 
 @contextmanager
@@ -90,6 +99,12 @@ class Ledger:
     def night(self) -> str:
         return night_of(self._now(), self.timezone)
 
+    def now(self) -> datetime:
+        return self._now()
+
+    def next_night(self) -> datetime:
+        return next_night(self._now(), self.timezone)
+
     # Calls -----------------------------------------------------------------
 
     def reserve(self, *, investigation_id: str, budget: int, backend: str, **call: str) -> int:
@@ -98,7 +113,7 @@ class Ledger:
         with connect(self.path) as db:
             tonight, mine = self._counts(db, night, investigation_id, backend)
             if tonight >= self.quota.max_calls_per_night:
-                raise CapReached(f"nightly cap reached: {tonight} calls")
+                raise NightUsedUp(f"nightly cap reached: {tonight} calls")
             if mine >= budget:
                 raise CapReached(f"investigation call budget reached: {mine} calls")
             row = {
@@ -128,6 +143,12 @@ class Ledger:
         with connect(self.path) as db:
             tonight, mine = self._counts(db, self.night, investigation_id, backend)
         return max(0, min(self.quota.max_calls_per_night - tonight, budget - mine))
+
+    def budget_left(self, investigation_id: str, budget: int, backend: str) -> int:
+        """Whatever tonight allows: for a run that waits for the next night."""
+        with connect(self.path) as db:
+            _, mine = self._counts(db, self.night, investigation_id, backend)
+        return max(0, budget - mine)
 
     def last_status(self, backend: str, within_minutes: float = 60) -> str | None:
         """How the latest recent call ended. Older failures say nothing about now."""

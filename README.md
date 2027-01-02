@@ -415,8 +415,12 @@ is counted.
 
 ### Queue
 
-`--queue` stores a request; `adsl work` runs the queue in order, and `--watch` keeps waiting for more. It
-stops, leaving the rest queued, when tonight's calls, run time or the subscription's quota run out. A
+`--queue` stores a request; `adsl work` runs the queue in order, and `--watch` keeps waiting for more. When
+tonight's calls, run time or the subscription's quota run out, `adsl work` stops and leaves the rest queued;
+with `--watch` it waits instead and goes on where it was, even in the middle of an investigation: until noon,
+when the caps start again, or trying the subscription again after one hour and then every two (each try counts
+as a call). The time waited is not run time. An investigation whose process ends (Ctrl+C, a restart) is not
+resumed. A
 request that needs approval is left waiting and the next one starts. `adsl approve` while the lab is busy
 joins the queue, ahead of new requests. `adsl queue --cancel <n>` removes a pending one.
 
@@ -554,7 +558,8 @@ What is different from a normal investigation:
 - A model may use `history`, the usual level of the target in a group. It is learned from training rows only.
 - When the test rows cover seasons that the end of training does not show, validation and the holdout are whole weeks
   spread over training (`split: weeks`). The model also learns from later weeks, so the local error may be optimistic.
-- The criterion is your `--goal` or, without one, the error of always predicting the mean. It is only a minimum.
+- The criterion is your `--goal` or, without one, the error of always predicting the mean in training. It is only
+  a minimum: like any experiment, the chosen one must also beat the baseline on validation and on the holdout.
 
 It works for numeric targets judged by `rmsle`, `rmse` or `mae`. The first run creates the profile `kaggle-<folder>`,
 which lets models see names of tables and columns, and metrics. `--team` adds the three researchers, and `--queue`

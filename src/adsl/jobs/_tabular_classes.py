@@ -246,6 +246,8 @@ def fit(ctx: JobContext) -> JobOutput:
     if ctx.score_holdout:
         scored = classes.scores(y[holdout], _chances(model, x[holdout], count))
         metrics |= {f"holdout_{k}": v for k, v in scored.items()}
+        naive = classes.usual(y[use], int(holdout.sum()), count)
+        metrics |= {f"holdout_baseline_{k}": v for k, v in classes.scores(y[holdout], naive).items()}
 
     shown = table.loc[valid, [c for c in table.columns if not excluded(c)]]
     errors = classes.where_it_fails(y[valid], chances, names, shown)

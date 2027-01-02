@@ -219,6 +219,7 @@ def detail(lab: Lab, investigation_id: str, *, full: bool = True) -> dict | None
             "stage": state.stage,
             "verdict": state.verdict,
             "reason": state.reason,
+            "waiting": state.waiting,
             "offline": state.offline,
             "created": request.created_at.isoformat(),
             "updated": found[0]["updated_at"],

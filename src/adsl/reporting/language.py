@@ -63,6 +63,7 @@ _MESSAGES = [
     (r"no track met the criteria", "ninguna vía cumplió los criterios"),
     (r"best of (\d+) variants \((.*?)\): ", r"la mejor de \1 variantes (\2): "),
     (r"not met on validation data: ", "no se cumple en validación: "),
+    (r"beats_baseline_on_holdout", "superar la línea base en el holdout"),
     (r"beats_baseline", "superar la línea base"),
     (
         r"criteria were met, but the critic raised (\d+) blocking concern\(s\)",

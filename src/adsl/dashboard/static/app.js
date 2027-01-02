@@ -244,7 +244,8 @@ const agoEs = (iso) => (inSpanish ? `hace ${duration((Date.now() - Date.parse(is
 function liveHeader({ active, pending, offline }) {
   return el("header", { class: "lab-header" }, el("h2", {}, tr("Laboratorio", "Laboratory")),
     active ? el("p", {}, tr("Ahora: ", "Now: "), el("a", { href: `#${active.id}`, "data-focus": "active" }, active.title),
-      `, ${NOW[active.stage] ? tr(...NOW[active.stage]) : tr("terminada", "finished")}. `, pending ? `${pending} ${tr("en cola.", "in the queue.")}` : "", offline && [" ", offlineTag()])
+      `, ${NOW[active.stage] ? tr(...NOW[active.stage]) : tr("terminada", "finished")}. `, pending ? `${pending} ${tr("en cola.", "in the queue.")}` : "", offline && [" ", offlineTag()],
+      active.waiting && el("strong", {}, " ", tr(`En pausa hasta ${active.waiting}, a la espera de cupo.`, `Paused until ${active.waiting}, waiting for quota.`)))
       : el("p", { class: "muted" }, pending ? `${pending} ${tr("en cola. Para empezar: ", "in the queue. To start: ")}` : tr("Nadie tiene tareas. Encola una y corre ", "Nobody has a task. Queue one and run "),
         el("code", {}, "adsl work")));
 }
@@ -296,7 +297,8 @@ function renderLive(host, d) {
     root.dataset.key = "live";
     host.replaceChildren(root);
   }
-  const active = d.active && { id: d.active.id, title: d.active.title, stage: d.active.stage };
+  const active = d.active && { id: d.active.id, title: d.active.title, stage: d.active.stage,
+    waiting: d.active.waiting };
   const pending = d.queue.filter((r) => r.status === "pending").length;
   sync(host.firstElementChild, [
     { key: "live-header", data: { active, pending, offline: d.active?.offline }, build: liveHeader },
@@ -609,12 +611,15 @@ function chartPanel({ chart, width }) {
 function metricTable(metrics) {
   const rows = new Map();
   for (const [name, value] of Object.entries(metrics)) {
-    const [, prefix, base] = name.match(/^(?:(baseline|holdout|train)_)?(.*)$/);
+    const [, prefix, base] = name.match(/^(?:(holdout_baseline|baseline|holdout|train)_)?(.*)$/);
     if (!rows.has(base)) rows.set(base, {});
     rows.get(base)[prefix || "validation"] = value;
   }
   const trained = [...rows.values()].some((row) => row.train !== undefined);
-  const columns = trained ? [["train", "Training"], ...SERIES] : SERIES;
+  const columns = trained ? [["train", "Training"], ...SERIES] : [...SERIES];
+  if ([...rows.values()].some((row) => row.holdout_baseline !== undefined)) {
+    columns.push(["holdout_baseline", "Holdout baseline"]);
+  }
   return table(["Metric", ...columns.map(([, name]) => name)],
     [...rows].map(([base, row]) => [base, ...columns.map(([k]) => num(row[k]))]), "numbers");
 }

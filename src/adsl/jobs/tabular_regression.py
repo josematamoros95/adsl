@@ -227,11 +227,16 @@ def _specs() -> dict[str, MetricSpec]:
     specs = {}
     for name, direction in (("rmse", "minimize"), ("mae", "minimize"), ("r2", "maximize")):
         specs[name] = MetricSpec(
-            direction, baseline=f"baseline_{name}", holdout=f"holdout_{name}", train=f"train_{name}"
+            direction,
+            baseline=f"baseline_{name}",
+            holdout=f"holdout_{name}",
+            train=f"train_{name}",
+            holdout_baseline=f"holdout_baseline_{name}",
         )
         specs[f"baseline_{name}"] = MetricSpec(direction)
         specs[f"train_{name}"] = MetricSpec(direction)
         specs[f"holdout_{name}"] = MetricSpec(direction)
+        specs[f"holdout_baseline_{name}"] = MetricSpec(direction)
     return specs
 
 

@@ -21,10 +21,11 @@ Only measurements can lead to `accepted`; model failures and critic concerns can
 from __future__ import annotations
 
 import json
+import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from adsl.config import Lab
@@ -46,7 +47,7 @@ from adsl.execution.registry import JobRegistry, RegistryError
 from adsl.execution.runner import JobRunner
 from adsl.jobs.competition import files_problem
 from adsl.llm import prompts
-from adsl.llm.base import LLMBackend, LLMError
+from adsl.llm.base import LLMBackend, LLMError, NightUsedUp, StopRun
 from adsl.llm.gateway import Gateway, Section, make_backend
 from adsl.llm.ledger import Ledger
 from adsl.orchestration import cycles
@@ -65,6 +66,10 @@ from adsl.tracking.mlflow_client import Tracker
 
 # With fewer calls left than this, the loop ends so that the critic can still run.
 CALLS_FOR_REDESIGN_AND_CRITIC = 2
+# A patient run starts nothing with less of the night left than this many experiments at their limit.
+EXPERIMENTS_AHEAD = 3
+POLL_SECONDS = 5
+SIGN_OF_LIFE_SECONDS = 240  # the page stops believing a run that saves nothing for long
 MAX_LOOP_ITERATIONS = 30  # model-designed iterations; a sweep is bounded by its variants
 
 
@@ -73,9 +78,14 @@ class RequestError(Exception):
 
 
 class Engine:
-    def __init__(self, lab: Lab, profile_name: str, backend: LLMBackend | None = None) -> None:
+    def __init__(
+        self, lab: Lab, profile_name: str, backend: LLMBackend | None = None, *, patient: bool = False
+    ) -> None:
+        """patient: wait for the next night, or for the subscription, instead of stopping without quota."""
         lab.make_dirs()
         self.lab = lab
+        self.patient = patient
+        self.sleep = time.sleep
         self.profile = lab.profile(profile_name)
         self.registry = JobRegistry.for_profile(self.profile)
         self.backend = backend or make_backend(lab.llm, lab.runtime)
@@ -243,12 +253,12 @@ class Engine:
 
     def _drive(self, state: InvestigationState) -> InvestigationState:
         request = state.request
-        session = self.ledger.open_session(str(request.investigation_id), self.backend.name)
-        earlier = state.active_seconds
+        self._session = self.ledger.open_session(str(request.investigation_id), self.backend.name)
+        self._earlier, state.waiting = state.active_seconds, None
 
         def remaining() -> float:
-            own = request.max_runtime_minutes * 60 - earlier - session.elapsed
-            return min(own, session.remaining_seconds())
+            own = request.max_runtime_minutes * 60 - self._earlier - self._session.elapsed
+            return min(own, self._session.remaining_seconds())
 
         self._remaining = remaining
         self.runner.data_roots = self.data_roots(request)
@@ -261,6 +271,7 @@ class Engine:
             call_budget=request.max_llm_calls,
             remaining_seconds=remaining,
             language=self.lab.settings.language,
+            wait=(lambda exc, refused: self._wait(state, exc, refused)) if self.patient else None,
         )
         handlers = {
             Stage.VALIDATE: self._validate,
@@ -294,9 +305,10 @@ class Engine:
                 if state.stage is Stage.REPORT and state.retrospective is None and cycles.goes_on(state):
                     state.stage = Stage.RETROSPECTIVE
                     self.store.save(state, "the team writes what the next cycle should know")
+                self.make_time(state)
                 state.stage, message = handlers[state.stage](state)
-                state.active_seconds = earlier + session.elapsed
-                session.beat()
+                state.active_seconds = self._earlier + self._session.elapsed
+                self._session.beat()
                 self.store.save(state, redact(message, 500))
         except KeyboardInterrupt:
             self._abort(state, Status.NEEDS_REVIEW, f"interrupted by the user during {state.stage}")
@@ -305,8 +317,36 @@ class Engine:
             state.errors.append(redact(f"{state.stage}: {type(exc).__name__}: {exc}"))
             self._abort(state, Status.FAILED, f"internal error during {state.stage}")
         finally:
-            session.beat()
+            self._session.beat()
         return state
+
+    def make_time(self, state: InvestigationState) -> None:
+        """A patient run leaves for the next night what tonight has no time to end."""
+        cap = self.lab.llm.quota.max_wall_clock_minutes_per_night * 60
+        needed = min(EXPERIMENTS_AHEAD * self.lab.execution.default_timeout_seconds, cap / 2)
+        if self.patient and self._session.remaining_seconds() < needed:
+            self._wait(state, NightUsedUp("tonight's run time is used up"), 0)
+
+    def _wait(self, state: InvestigationState, why: StopRun, refused: int) -> None:
+        """The time waited counts neither for the investigation nor for the night."""
+        self._session.beat()
+        self._earlier += self._session.elapsed
+        state.active_seconds = self._earlier
+        if isinstance(why, NightUsedUp):
+            until = self.ledger.next_night()
+        else:  # nobody says when the subscription is back; each try counts as a call, so ask seldom
+            until = self.ledger.now() + timedelta(hours=min(refused, 2))
+        state.waiting = f"{until.astimezone():%Y-%m-%d %H:%M}"
+        self.store.save(state, redact(f"waiting until {state.waiting}: {why}", 500))
+        polls = 0
+        while self.ledger.now() < until:  # by the clock, so that a computer that slept does not wait more
+            self.sleep(POLL_SECONDS)
+            polls += 1
+            if polls % (SIGN_OF_LIFE_SECONDS // POLL_SECONDS) == 0:
+                self.store.save(state, None)
+        state.waiting = None
+        self._session = self.ledger.open_session(str(state.request.investigation_id), self.backend.name)
+        self.store.save(state, "the wait is over: the work goes on where it was")
 
     def _abort(self, state: InvestigationState, status: Status, reason: str) -> None:
         state.status, state.verdict, state.reason = status, status, reason

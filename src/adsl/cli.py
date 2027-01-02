@@ -53,14 +53,17 @@ class Refused(Exception):
     """The lab did not take the request, for a reason worth showing without a traceback."""
 
 
-def _attempt(lab: Lab, profile: str, offline: bool, action, pace: float = 0) -> InvestigationState:
+def _attempt(
+    lab: Lab, profile: str, offline: bool, action, pace: float = 0, patient: bool = False
+) -> InvestigationState:
     """Raises Refused, or LabBusyError if another run is active."""
     from adsl.execution.registry import RegistryError
     from adsl.llm.fake import FakeBackend
     from adsl.orchestration.engine import Engine, RequestError
 
     try:
-        return action(Engine(lab, profile, FakeBackend(seconds_per_reply=pace) if offline else None))
+        backend = FakeBackend(seconds_per_reply=pace) if offline else None
+        return action(Engine(lab, profile, backend, patient=patient))
     except (ConfigError, RegistryError, RequestError, NotImplementedError, KeyError) as exc:
         raise Refused(str(exc)) from None
 
@@ -523,12 +526,13 @@ def show_queue(
 
 # Fewer calls than this cannot carry a new request to a reviewed verdict.
 CALLS_TO_START = 4
+CAP_POLL_SECONDS = 30
 
 
 @app.command()
 def work(
     watch: Annotated[
-        bool, typer.Option("--watch", help="Keep waiting for new requests until Ctrl+C.")
+        bool, typer.Option("--watch", help="Keep waiting for new requests, and for the quota, until Ctrl+C.")
     ] = False,
     pace: Annotated[
         float,
@@ -555,6 +559,7 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
     from adsl.orchestration.lock import LabBusyError
     from adsl.orchestration.queue import RunItem
 
+    told = None
     while True:
         claimed = requests.claim()
         if claimed is None:
@@ -566,8 +571,15 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
         number, item = claimed
         if not item.offline and (cap := _cap_reached(lab)):
             requests.finish(number, "pending")
-            _echo(f"{cap}; the remaining requests stay queued")
-            return
+            if not watch:
+                _echo(f"{cap}; the remaining requests stay queued")
+                return
+            if cap != told:
+                _echo(f"{cap}; waiting for it to come back (Ctrl+C to stop)")
+            told = cap
+            time.sleep(max(poll_seconds, CAP_POLL_SECONDS))
+            continue
+        told = None
         run = isinstance(item, RunItem)
         _echo(f"--- request {number}: {item.request.title if run else 'approval of ' + item.title}")
 
@@ -578,7 +590,7 @@ def _work(lab: Lab, requests, watch: bool, pace: float = 0, poll_seconds: float 
 
         try:
             profile = item.request.profile if run else item.profile
-            state = _attempt(lab, profile, item.offline, action, pace)
+            state = _attempt(lab, profile, item.offline, action, pace, patient=watch)
         except Refused as exc:
             requests.finish(number, "failed", str(exc))
             _echo(f"error: {exc}", err=True)

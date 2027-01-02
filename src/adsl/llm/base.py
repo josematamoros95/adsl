@@ -40,6 +40,10 @@ class CapReached(StopRun):
     kind = "cap_reached"
 
 
+class NightUsedUp(CapReached):
+    """The calls or the run time of tonight; the next night has its own."""
+
+
 class CallsNotAllowed(StopRun):
     """Blocked by policy, by the authorization latch or by missing setup."""
 

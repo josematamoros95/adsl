@@ -30,6 +30,10 @@ def _meets(value: float, criterion: Criterion) -> bool:
     return value <= criterion.threshold if criterion.op == "<=" else value >= criterion.threshold
 
 
+def _beats(value: float, reference: float, direction: str) -> bool:
+    return value < reference if direction == "minimize" else value > reference
+
+
 def evaluate(
     design: ExperimentDesign, result: ExperimentResult, job_type: JobType, *, holdout: bool = True
 ) -> Evaluation:
@@ -47,7 +51,7 @@ def evaluate(
     spec = job_type.metrics[design.objective_metric]
     if spec.baseline:
         value, reference = result.metrics[design.objective_metric], result.metrics[spec.baseline]
-        checks["beats_baseline"] = value < reference if spec.direction == "minimize" else value > reference
+        checks["beats_baseline"] = _beats(value, reference, spec.direction)
     if not all(checks.values()):
         failed = [name for name, ok in checks.items() if not ok]
         return Evaluation(
@@ -67,6 +71,9 @@ def evaluate(
         name = job_type.metrics[c.metric].holdout
         if name:
             checks[f"{name} {c.op} {c.threshold:g}"] = _meets(result.metrics[name], c)
+    if spec.holdout and spec.holdout_baseline:
+        value, reference = result.metrics[spec.holdout], result.metrics[spec.holdout_baseline]
+        checks["beats_baseline_on_holdout"] = _beats(value, reference, spec.direction)
     if not all(checks.values()):
         return Evaluation(
             decision="inconclusive",

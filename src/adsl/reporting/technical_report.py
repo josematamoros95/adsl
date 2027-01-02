@@ -119,6 +119,12 @@ def _results(state: InvestigationState, language: str) -> list[str]:
     ranked = _ranked(state)
     final = next((i for i in state.iterations if i.final and i.result), None)
     best = final or (ranked[0] if ranked else None)
+    if best and f"holdout_baseline_{metric}" in best.result.metrics:
+        both = (
+            "superar la línea base en validación y en holdout",
+            "beat the baseline on validation and holdout",
+        )
+        criteria += f"; {say(*both)}"
     parts = [
         f"**{say('Criterios, fijados de antemano', 'Criteria, fixed beforehand')}:** {criteria}",
         say("## Resultado", "## Result"),
@@ -129,6 +135,7 @@ def _results(state: InvestigationState, language: str) -> list[str]:
     if metrics:
         main = [m for m in metrics if f"baseline_{m}" in metrics] or [metric]
         main.sort(key=lambda m: m != metric)
+        kinds = ("baseline", "train", "holdout", "holdout_baseline")
         parts.append(
             f"{say('Mejor experimento', 'Best experiment')}: **{_cell(_name(best, say))}**. "
             f"{_cell(translate(best.design.hypothesis, language))}"
@@ -136,13 +143,10 @@ def _results(state: InvestigationState, language: str) -> list[str]:
         parts.append(
             _table(
                 say(
-                    "Métrica|Validación|Línea base|Entrenamiento|Holdout",
-                    "Metric|Validation|Baseline|Training|Holdout",
+                    "Métrica|Validación|Línea base|Entrenamiento|Holdout|Línea base en holdout",
+                    "Metric|Validation|Baseline|Training|Holdout|Holdout baseline",
                 ).split("|"),
-                [
-                    [m, metrics[m], *(metrics.get(f"{p}_{m}") for p in ("baseline", "train", "holdout"))]
-                    for m in main
-                ],
+                [[m, metrics[m], *(metrics.get(f"{p}_{m}") for p in kinds)] for m in main],
             )
         )
         parts.append(

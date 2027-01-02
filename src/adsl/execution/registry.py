@@ -37,7 +37,7 @@ class JobRegistry:
         if not any(value is job_type for value in home.values()):
             raise RegistryError(f"{job_type.name}: define the JobType in the module that defines run()")
         for name, spec in job_type.metrics.items():
-            for ref in (spec.baseline, spec.holdout, spec.train):
+            for ref in (spec.baseline, spec.holdout, spec.train, spec.holdout_baseline):
                 if ref is not None and ref not in job_type.metrics:
                     raise RegistryError(f"{job_type.name}: metric {name} refers to undeclared {ref}")
         self._types[job_type.name] = job_type

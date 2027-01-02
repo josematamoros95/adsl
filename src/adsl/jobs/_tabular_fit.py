@@ -425,6 +425,8 @@ def fit(ctx: JobContext) -> JobOutput:
     if ctx.score_holdout:
         scores = _scores(y[holdout], model.predict(x.iloc[holdout]))
         metrics |= {f"holdout_{k}": v for k, v in scores.items()}
+        naive = _scores(y[holdout], baselines[best][holdout])
+        metrics |= {f"holdout_baseline_{k}": v for k, v in naive.items()}
 
     pd.DataFrame(
         {p.time_column: times.iloc[validation], "actual": y[validation], "predicted": predicted}

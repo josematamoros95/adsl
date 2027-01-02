@@ -246,6 +246,8 @@ def fit(ctx: JobContext) -> JobOutput:
     if ctx.score_holdout:
         scored = classes.scores(y[holdout], chances(model, pixels, np.flatnonzero(holdout)))
         metrics |= {f"holdout_{k}": v for k, v in scored.items()}
+        naive = classes.usual(y[use], int(holdout.sum()), count)
+        metrics |= {f"holdout_baseline_{k}": v for k, v in classes.scores(y[holdout], naive).items()}
 
     errors = classes.where_it_fails(y[valid], guess, names, _images.describe(images[valid]))
     errors["accuracy_by_validation_part"] = [round(one["accuracy"], 4) for one in found]

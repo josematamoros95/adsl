@@ -23,6 +23,7 @@ class MetricSpec:
     baseline: str | None = None
     holdout: str | None = None
     train: str | None = None
+    holdout_baseline: str | None = None  # the same baseline on the holdout, which must be beaten there too
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,11 @@ class JobType:
 
     @property
     def holdout_metrics(self) -> set[str]:
-        return {spec.holdout for spec in self.metrics.values() if spec.holdout}
+        found = (ref for m in self.metrics.values() for ref in (m.holdout, m.holdout_baseline))
+        return {ref for ref in found if ref}
 
     @property
     def reference_metrics(self) -> set[str]:
         """Context for other metrics: they cannot be an objective or a criterion."""
-        refs = (ref for m in self.metrics.values() for ref in (m.baseline, m.holdout, m.train))
-        return {ref for ref in refs if ref}
+        refs = (ref for m in self.metrics.values() for ref in (m.baseline, m.train))
+        return {ref for ref in refs if ref} | self.holdout_metrics

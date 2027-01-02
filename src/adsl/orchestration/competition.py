@@ -188,6 +188,7 @@ class CompetitionFlow:
         root = self._root(state)
         parts, found = work.prepared["parts"], []
         for number in range(parts):
+            self.engine.make_time(state)
             if self.engine._remaining() <= 0:
                 work.problems.append(f"no time left after {number} of {parts} parts")
                 return Stage.REPORT, f"there is no submission: {work.problems[-1]}"
